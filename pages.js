@@ -13,88 +13,65 @@ const SUBTYPES = { conferenza: ['Invited talk', 'Talk', 'Poster', 'Seminario'], 
 /* =============== DASHBOARD =============== */
 async function dashboard(view) {
   const pi = isPI();
+  const subs = S.units.filter((u) => u.parent_id === S.me.unit_id);
   const scope = sessionStorage.getItem('dash-scope') || (pi ? 'ALL' : S.me.unit_id);
-  const m = currentMonth();
-  const now = new Date();
-  setTitle(`Buongiorno, ${S.me.full_name.split(' ')[0]}`, m === 0 ? `Il progetto inizia il ${fmtDate(CONFIG.start)}: mancano ${daysTo(CONFIG.start)} giorni` : `Mese ${m} di ${CONFIG.months} · ${fmtDate(iso(mStart(m)))} - ${fmtDate(iso(mEnd(m)))}`);
-
+  const m = currentMonth(), now = new Date();
+  setTitle(`Buongiorno, ${S.me.full_name.split(' ')[0]}`, m === 0 ? `Il progetto inizia il ${fmtDate(CONFIG.start)}, tra ${daysTo(CONFIG.start)} giorni` : `Mese ${m} di ${CONFIG.months}`);
   const inScope = (u) => scope === 'ALL' || u === scope || unit(u)?.parent_id === scope;
   const dels = S.deliverables.filter((d) => inScope(d.resp_unit));
-  const tasks = S.tasks.filter((t) => scope === 'ALL' || inScope(t.resp_unit) || (t.involved || []).includes(scope));
   const timeFrac = clamp((now - mStart(1)) / (mEnd(CONFIG.months) - mStart(1)), 0, 1);
   const delivFrac = dels.length ? dels.reduce((a, d) => a + delivScore(d), 0) / dels.length : 0;
   const expFrac = dels.length ? dels.reduce((a, d) => a + expectedDeliv(d, m), 0) / dels.length : 0;
 
-  // budget (only what RLS lets us read)
-  const [bud, items, missions, products, hires, myActions] = await Promise.all([
-    q(sb.from('unit_budget').select('*')), q(sb.from('budget_items').select('*')), q(sb.from('missions').select('unit_id,cost')),
-    q(sb.from('products').select('id,kind,title,date,unit_ids,validated,created_at').order('created_at', { ascending: false }).limit(200)),
-    q(sb.from('hires').select('*')), q(sb.from('action_items').select('*, meetings(title)').eq('assignee', S.me.id).eq('done', false)),
+  const [items, missions, hires, myActions] = await Promise.all([
+    q(sb.from('budget_items').select('unit_id,item,planned,spent')), q(sb.from('missions').select('unit_id,cost')),
+    q(sb.from('hires').select('unit_id,person_name,position,end_date')), q(sb.from('action_items').select('*, meetings(title)').eq('assignee', S.me.id).eq('done', false)),
   ]);
-  const budUnits = bud.filter((b) => b.unit_id !== 'UNIMI-PAP' || scope === 'UNIMI-PAP').filter((b) => scope === 'ALL' ? !unit(b.unit_id)?.parent_id : b.unit_id === scope);
-  let opPlanned = 0, opSpent = 0, budVisible = budUnits.length > 0;
-  for (const b of budUnits) {
-    for (const it of items.filter((i) => i.unit_id === b.unit_id && ['A2.1', 'C', 'D', 'E'].includes(i.item))) { opPlanned += +it.planned; opSpent += +it.spent; }
-    opSpent += missions.filter((x) => x.unit_id === b.unit_id).reduce((a, x) => a + +x.cost, 0);
+  const budUnits = [...new Set(items.map((i) => i.unit_id))].filter((u) => scope === 'ALL' ? !unit(u)?.parent_id : u === scope);
+  let opPlanned = 0, opSpent = 0;
+  for (const u of budUnits) {
+    for (const it of items.filter((i) => i.unit_id === u && ['A2.1', 'C', 'D', 'E'].includes(i.item))) { opPlanned += +it.planned; opSpent += +it.spent; }
+    opSpent += missions.filter((x) => x.unit_id === u).reduce((a, x) => a + +x.cost, 0);
   }
-  const spentFrac = opPlanned ? opSpent / opPlanned : 0;
+  const budVisible = budUnits.length > 0, spentFrac = opPlanned ? opSpent / opPlanned : 0;
 
-  const alerts = [];
-  if (m > 0 && expFrac - delivFrac > 0.2) alerts.push(`L'avanzamento dei deliverable (${pct(delivFrac)}) è indietro rispetto al previsto per questo mese (${pct(expFrac)}).`);
-  if (m > 0 && budVisible && opPlanned && spentFrac - timeFrac > 0.2) alerts.push(`La spesa operativa (${pct(spentFrac)}) corre più veloce del tempo trascorso (${pct(timeFrac)}).`);
-  if (m > 6 && budVisible && opPlanned && timeFrac - spentFrac > 0.3) alerts.push(`La spesa operativa (${pct(spentFrac)}) è molto indietro rispetto al tempo trascorso (${pct(timeFrac)}).`);
-  const toSplit = budUnits.map((b) => { const sum = items.filter((i) => i.unit_id === b.unit_id).reduce((a, i) => a + +i.planned, 0); const cap = unit(b.unit_id)?.parent_id ? +b.allocation_from_parent_b : +b.total_locked; return [unit(b.unit_id).name, cap - sum]; }).filter(([, v]) => v > 1);
-  if (toSplit.length) alerts.push(`Budget ancora da ripartire tra le voci: ${toSplit.map(([n, v]) => `${n} ${eur(v)}`).join(' · ')}.`);
-  const overdue = dels.filter((d) => m > d.due_m && d.status !== 'validato' && d.status !== 'consegnato');
-  overdue.forEach((d) => alerts.push(`${d.id} «${d.title}» era previsto a M${d.due_m} (${fmtDate(iso(mEnd(d.due_m)))}).`));
+  const issues = [];
+  dels.filter((d) => m > d.due_m && !['validato', 'consegnato'].includes(d.status)).forEach((d) => issues.push(`${d.id} era in scadenza a M${d.due_m} e non è ancora consegnato`));
+  if (m > 0 && expFrac - delivFrac > 0.2) issues.push('i deliverable sono indietro rispetto ai tempi');
+  if (m > 0 && budVisible && opPlanned && spentFrac - timeFrac > 0.2) issues.push('la spesa corre più veloce del tempo trascorso');
 
-  // upcoming
-  const horizon = 120;
   const up = [];
-  S.deliverables.filter((d) => inScope(d.resp_unit) && d.status !== 'validato').forEach((d) => up.push({ date: mEnd(d.due_m), label: `${d.id} · ${d.title}`, tag: 'Deliverable', u: d.resp_unit }));
+  dels.filter((d) => d.status !== 'validato').forEach((d) => up.push({ date: mEnd(d.due_m), label: `${d.id} · ${d.title}`, tag: 'Deliverable' }));
   S.milestones.forEach((x) => up.push({ date: mEnd(x.due_m), label: `${x.id} · ${x.title}`, tag: 'Milestone' }));
-  tasks.forEach((t) => { up.push({ date: mStart(t.start_m), label: `Inizio ${t.id} · ${t.title}`, tag: 'Task', u: t.resp_unit }); up.push({ date: mEnd(t.end_m), label: `Fine ${t.id} · ${t.title}`, tag: 'Task', u: t.resp_unit }); });
-  hires.filter((h) => h.end_date && inScope(h.unit_id)).forEach((h) => up.push({ date: new Date(h.end_date + 'T00:00:00'), label: `Fine contratto ${h.person_name || h.position}`, tag: 'Contratto', u: h.unit_id }));
-  myActions.forEach((a) => a.due_date && up.push({ date: new Date(a.due_date + 'T00:00:00'), label: a.text, tag: 'Mio compito' }));
-  const ref = m === 0 ? START_D() : new Date();
-  const upcoming = up.filter((x) => x.date >= new Date(iso(ref) + 'T00:00:00') && (x.date - ref) / 86400000 <= horizon).sort((a, b) => a.date - b.date).slice(0, 10);
+  hires.filter((h) => h.end_date && inScope(h.unit_id)).forEach((h) => up.push({ date: new Date(h.end_date + 'T00:00:00'), label: `Fine contratto ${h.person_name || h.position}`, tag: 'Contratto' }));
+  myActions.forEach((a) => a.due_date && up.push({ date: new Date(a.due_date + 'T00:00:00'), label: a.text, tag: 'Per te' }));
+  const today = new Date(iso(now) + 'T00:00:00');
+  const upcoming = up.filter((x) => x.date >= today).sort((a, b) => a.date - b.date).slice(0, 5);
 
-  const prodCounts = {}; products.filter((p) => scope === 'ALL' || (p.unit_ids || []).some(inScope)).forEach((p) => prodCounts[p.kind] = (prodCounts[p.kind] || 0) + 1);
-  const scopeSel = pi ? `<label class="field" style="min-width:220px"><span class="sr">Vista</span><select id="scope">${opt('ALL', 'Tutto il consorzio', scope === 'ALL')}${S.units.map((u) => opt(u.id, u.name, scope === u.id)).join('')}</select></label>`
-    : (S.me.role === 'ru' && S.units.some((u) => u.parent_id === S.me.unit_id) ? `<select id="scope">${opt(S.me.unit_id, unit(S.me.unit_id).name, scope === S.me.unit_id)}${S.units.filter((u) => u.parent_id === S.me.unit_id).map((u) => opt(u.id, u.name, scope === u.id)).join('')}</select>` : '');
+  const mm = Math.max(m, 1);
+  const active = S.tasks.filter((t) => (scope === 'ALL' || inScope(t.resp_unit)) && t.start_m <= mm && t.end_m >= mm);
+
+  const sel = pi ? `<select id="scope" aria-label="Vista" style="width:auto;min-width:240px">${opt('ALL', 'Tutto il consorzio', scope === 'ALL')}${S.units.map((u) => opt(u.id, u.name, scope === u.id)).join('')}</select>`
+    : subs.length ? `<select id="scope" aria-label="Vista" style="width:auto;min-width:240px">${opt(S.me.unit_id, unit(S.me.unit_id).name, scope === S.me.unit_id)}${subs.map((u) => opt(u.id, u.name, scope === u.id)).join('')}</select>` : '';
+  const stat = (k, v, s, frac, mark) => `<div class="card stat"><div class="k">${k}</div><div class="v">${v}</div><div class="bar" style="margin:10px 0 8px;overflow:visible">${frac == null ? '' : `<i style="width:${pct(Math.min(frac, 1))}"></i>`}${mark != null ? `<span class="mark" style="left:${pct(mark)}" title="atteso"></span>` : ''}</div><div class="s">${s}</div></div>`;
 
   view.innerHTML = `<div class="stack">
-    <div class="row"><h2>${scope === 'ALL' ? 'Tutto il consorzio' : esc(unit(scope).institution)}</h2><span class="spacer"></span>${scopeSel}</div>
-    ${alerts.length ? `<div class="stack" style="gap:8px">${alerts.map((a) => `<div class="alert">${esc(a)}</div>`).join('')}</div>` : (m > 0 ? '<div class="alert ok">Nessuna criticità: avanzamento e spesa sono in linea con i tempi.</div>' : '')}
-    <div class="grid g4">
-      <div class="card stat"><div class="k">Tempo trascorso</div><div class="v">${pct(timeFrac)}</div><div class="s">${m ? `mese ${m} di ${CONFIG.months}` : 'progetto non ancora iniziato'}</div></div>
-      <div class="card stat"><div class="k">Deliverable</div><div class="v">${pct(delivFrac)}</div><div class="s">${dels.filter((d) => d.status === 'validato').length} validati su ${dels.length}</div></div>
-      <div class="card stat"><div class="k">Spesa operativa</div><div class="v">${budVisible ? pct(spentFrac) : '-'}</div><div class="s">${budVisible ? `${eur(opSpent)} su ${eur(opPlanned)} previsti` : 'visibile a RU e PI'}</div></div>
-      <div class="card stat"><div class="k">Prodotti</div><div class="v">${Object.values(prodCounts).reduce((a, b) => a + b, 0)}</div><div class="s">${Object.entries(prodCounts).map(([k, v]) => `${v} ${KIND_ONE[k].toLowerCase()}`).join(' · ') || 'nessuno ancora'}</div></div>
+    ${sel ? `<div class="row"><span class="spacer"></span>${sel}</div>` : ''}
+    ${issues.length ? `<div class="alert"><div><b>Da guardare:</b> ${issues.map(esc).join('; ')}.</div></div>` : ''}
+    <div class="grid g3">
+      ${stat('Tempo', m ? `M${m}<span class="muted" style="font-size:16px"> / ${CONFIG.months}</span>` : 'M0', m ? `${pct(timeFrac)} del progetto` : 'progetto non ancora iniziato', timeFrac)}
+      ${stat('Deliverable', pct(delivFrac), `${dels.filter((d) => d.status === 'validato').length} validati su ${dels.length}${m ? ` · atteso ${pct(expFrac)}` : ''}`, delivFrac, m ? expFrac : null)}
+      ${budVisible ? stat('Spesa', pct(spentFrac), `${eur(opSpent)} su ${eur(opPlanned)}`, spentFrac, m ? timeFrac : null) : stat('Spesa', '-', 'visibile ai responsabili', null)}
     </div>
     <div class="grid g2">
-      <div class="card"><h2>Avanzamento a confronto</h2>
-        <div class="compare">
-          <span>Tempo</span><div class="bar"><i style="width:${pct(timeFrac)}"></i></div><span class="small">${pct(timeFrac)}</span>
-          <span>Deliverable attesi</span><div class="bar"><i style="width:${pct(expFrac)};opacity:.45"></i></div><span class="small">${pct(expFrac)}</span>
-          <span>Deliverable reali</span><div class="bar ${delivFrac + 0.1 < expFrac ? 'warn' : 'ok'}"><i style="width:${pct(delivFrac)}"></i></div><span class="small">${pct(delivFrac)}</span>
-          ${budVisible ? `<span>Spesa operativa</span><div class="bar"><i style="width:${pct(Math.min(spentFrac, 1))}"></i></div><span class="small">${pct(spentFrac)}</span>` : ''}
-        </div>
-        <p class="tiny muted" style="margin-top:12px">I deliverable attesi sono calcolati dal mese corrente rispetto a inizio dei task collegati e scadenza. La spesa operativa include A.2.1, C, D, E e le missioni.</p>
-      </div>
-      <div class="card"><div class="card-head"><h2>Prossime scadenze</h2><a class="small" href="#/profilo">Feed calendario</a></div>
-        ${upcoming.length ? `<div class="list">${upcoming.map((x) => `<div class="li"><div class="date-chip"><b>${x.date.getDate()}</b><small>${x.date.toLocaleDateString('it-IT', { month: 'short' })} ${String(x.date.getFullYear()).slice(2)}</small></div><div style="min-width:0"><div class="small">${esc(x.label)}</div><div class="row tiny muted" style="gap:8px"><span class="badge">${x.tag}</span>${x.u ? unitTag(x.u) : ''}</div></div></div>`).join('')}</div>` : '<div class="empty">Nessuna scadenza nei prossimi 4 mesi</div>'}
-      </div>
+      <div class="card"><div class="card-head"><h2>Prossime scadenze</h2><a class="small" href="#/piano">Work plan</a></div>
+        ${upcoming.length ? `<div class="list">${upcoming.map((x) => `<div class="li"><div class="date-chip"><b>${x.date.getDate()}</b><small>${x.date.toLocaleDateString('it-IT', { month: 'short' })} ${String(x.date.getFullYear()).slice(2)}</small></div><div style="min-width:0"><div class="small">${esc(x.label)}</div><div class="tiny muted">${x.tag}</div></div></div>`).join('')}</div>` : '<div class="empty">Nessuna scadenza in vista</div>'}</div>
+      <div class="card"><div class="card-head"><h2>${m ? 'Task in corso' : 'Task che partono per primi'}</h2></div>
+        ${active.length ? `<div class="list">${active.map((t) => `<div class="li" data-task="${t.id}" style="cursor:pointer"><span class="badge" style="min-width:44px;justify-content:center">${t.id}</span><div style="flex:1;min-width:0"><div class="small" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(t.title)}</div><div class="bar" style="margin-top:6px;height:6px"><i style="width:${t.progress}%"></i></div></div>${statusBadge(t.status)}</div>`).join('')}</div>` : '<div class="empty">Nessun task attivo</div>'}</div>
     </div>
-    <div class="card"><div class="card-head"><h2>Task ${scope === 'ALL' ? 'del progetto' : 'dell\'unità'}</h2><a class="small" href="#/piano">Apri il work plan</a></div>
-      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Task</th><th>Periodo</th><th>Resp.</th><th>Stato</th><th style="width:160px">Avanzamento</th></tr></thead><tbody>
-      ${tasks.map((t) => `<tr class="click" data-task="${t.id}"><td><b>${t.id}</b> ${esc(t.title)}</td><td class="small muted">M${t.start_m}-M${t.end_m}</td><td>${unitTag(t.resp_unit)}</td><td>${statusBadge(t.status)}</td><td><div class="bar"><i style="width:${t.progress}%"></i></div></td></tr>`).join('')}
-      </tbody></table></div></div>
-    ${myActions.length ? `<div class="card"><h2>I miei compiti dalle riunioni</h2><div class="list">${myActions.map((a) => `<div class="li"><input type="checkbox" data-act="${a.id}" aria-label="Fatto"><div><div class="small">${esc(a.text)}</div><div class="tiny muted">${esc(a.meetings?.title || '')}${a.due_date ? ' · entro ' + fmtDate(a.due_date) : ''}</div></div></div>`).join('')}</div></div>` : ''}
   </div>`;
   $('#scope')?.addEventListener('change', (e) => { sessionStorage.setItem('dash-scope', e.target.value); rerender(); });
-  $$('[data-task]', view).forEach((tr) => tr.onclick = () => taskModal(S.tasks.find((t) => t.id === tr.dataset.task)));
-  $$('[data-act]', view).forEach((c) => c.onchange = async () => { try { await q(sb.from('action_items').update({ done: true }).eq('id', c.dataset.act)); toast('Fatto'); rerender(); } catch (e) { fail(e); } });
+  $$('[data-task]', view).forEach((el) => el.onclick = () => taskModal(S.tasks.find((t) => t.id === el.dataset.task)));
 }
 const START_D = () => new Date(CONFIG.start + 'T00:00:00');
 

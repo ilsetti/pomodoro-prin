@@ -8,8 +8,8 @@ export const sb = createClient(CONFIG.url, CONFIG.key, { auth: { persistSession:
 export const $ = (s, r = document) => r.querySelector(s);
 export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 export const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-export const eur = (n) => (n == null || isNaN(n) ? '-' : Number(n).toLocaleString('it-IT', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }));
-export const eur2 = (n) => (n == null || isNaN(n) ? '-' : Number(n).toLocaleString('it-IT', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2 }));
+export const eur = (n) => (n == null || isNaN(n) ? '-' : Math.abs(n) < 0.5 ? '0 €' : Number(n).toLocaleString('it-IT', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0, useGrouping: 'always' }));
+export const eur2 = (n) => (n == null || isNaN(n) ? '-' : Number(n).toLocaleString('it-IT', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, useGrouping: 'always' }));
 export const pct = (x) => `${Math.round((x || 0) * 100)}%`;
 export const fmtDate = (d) => (d ? new Date(d + (String(d).length === 10 ? 'T00:00:00' : '')).toLocaleDateString('it-IT', { day: '2-digit', month: 'short', year: 'numeric' }) : '-');
 export const fmtDT = (d) => new Date(d).toLocaleString('it-IT', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });

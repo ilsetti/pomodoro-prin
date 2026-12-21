@@ -102,22 +102,28 @@ function personForm(p) {
 /* =============== BUDGET =============== */
 const ITEM_LABEL = { A1: 'A.1 · Personale strutturato (cofinanziamento)', 'A2.1': 'A.2.1 · Contratti di personale da reclutare', B: 'B · Spese generali (45% di A.1 + A.2.1)', C: 'C · Attrezzature e strumenti', D: 'D · Consulenze e servizi', E: 'E · Altri costi operativi (incl. missioni)' };
 export async function budgetPage(view, args) {
-  setTitle('Budget', 'Totale e A.1 fissati dal MUR · B calcolata automaticamente');
+  setTitle('Budget', 'Proposta originale, ripartizione di riferimento dopo il taglio MUR e ripartizione attuale');
   const [ub, items, missions, log] = await Promise.all([q(sb.from('unit_budget').select('*')), q(sb.from('budget_items').select('*')), q(sb.from('missions').select('unit_id,cost')), q(sb.from('budget_log').select('*').order('changed_at', { ascending: false }).limit(300))]);
   const visible = S.units.filter((u) => ub.some((b) => b.unit_id === u.id));
   if (!visible.length) { view.innerHTML = '<div class="empty">Non hai accesso a nessun budget.</div>'; return; }
   const sel = args[0] && visible.some((u) => u.id === args[0]) ? args[0] : (isPI() ? 'ALL' : visible[0].id);
   const misOf = (u) => missions.filter((x) => x.unit_id === u).reduce((a, x) => a + +x.cost, 0);
+  const red = (v) => `<span style="color:var(--bad)">${v}</span>`;
+  const cutMur = (b) => b.original_total ? 1 - (b.total_locked - b.a1_locked) / (b.original_total - b.a1_locked) : 0;
   const tabs = `<div class="tabs">${isPI() ? `<button class="${sel === 'ALL' ? 'on' : ''}" data-u="ALL">Riepilogo</button>` : ''}${visible.map((u) => `<button class="${sel === u.id ? 'on' : ''}" data-u="${u.id}">${esc(u.name)}</button>`).join('')}</div>`;
+  const legend = `<div class="row tiny muted" style="gap:16px;margin-top:10px">${red('■')} proposta originale<span>■ riferimento dopo il taglio</span><b style="color:var(--text)">■ attuale</b></div>`;
+
   if (sel === 'ALL') {
-    const rows = mainUnits().map((u) => { const b = ub.find((x) => x.unit_id === u.id); const its = items.filter((i) => i.unit_id === u.id); const g = (k) => +(its.find((i) => i.item === k)?.planned || 0);
+    const rows = mainUnits().map((u) => { const b = ub.find((x) => x.unit_id === u.id); const its = items.filter((i) => i.unit_id === u.id); const g = (k, f = 'planned') => +(its.find((i) => i.item === k)?.[f] || 0);
       const planned = its.reduce((a, i) => a + +i.planned, 0); const spent = its.filter((i) => !['A1', 'B'].includes(i.item)).reduce((a, i) => a + +i.spent, 0) + misOf(u.id);
-      return { u, b, g, planned, spent, op: g('A2.1') + g('C') + g('D') + g('E') }; });
+      return { u, b, g, planned, spent }; });
     const T = (f) => rows.reduce((a, r) => a + f(r), 0);
-    view.innerHTML = tabs + `<div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Unità</th><th class="num">Contributo MUR</th><th class="num">A.1</th><th class="num">A.2.1</th><th class="num">B</th><th class="num">C</th><th class="num">D</th><th class="num">E</th><th class="num">Da ripartire</th><th class="num">Totale</th><th class="num">Speso</th></tr></thead><tbody>
-      ${rows.map((r) => `<tr class="click" data-u="${r.u.id}"><td>${unitTag(r.u.id)}</td><td class="num">${eur(r.b.mur_contribution)}</td>${['A1', 'A2.1', 'B', 'C', 'D', 'E'].map((k) => `<td class="num">${eur(r.g(k))}</td>`).join('')}<td class="num" ${r.b.total_locked - r.planned > 1 ? 'style="color:var(--warn)"' : ''}>${eur(r.b.total_locked - r.planned)}</td><td class="num"><b>${eur(r.b.total_locked)}</b></td><td class="num">${eur(r.spent)}<div class="tiny muted">${r.op ? pct(r.spent / r.op) : '-'}</div></td></tr>`).join('')}
-      </tbody><tfoot><tr><td>Totale</td><td class="num">${eur(T((r) => +r.b.mur_contribution))}</td>${['A1', 'A2.1', 'B', 'C', 'D', 'E'].map((k) => `<td class="num">${eur(T((r) => r.g(k)))}</td>`).join('')}<td class="num">${eur(T((r) => r.b.total_locked - r.planned))}</td><td class="num">${eur(T((r) => +r.b.total_locked))}</td><td class="num">${eur(T((r) => r.spent))}</td></tr></tfoot></table></div>
-      <p class="tiny muted" style="margin-top:10px">Importi dall'Allegato A del MUR (rimodulato). Il totale per unità è A.1 + contributo MUR. La sottounità UNIMI-Papiri è inclusa nella voce B di UNIMI.</p></div>`;
+    const cell = (r, k) => `<td class="num">${k === 'A1' ? '' : `<div class="tiny">${red(eur(r.g(k, 'original')))}</div>`}${eur(r.g(k))}</td>`;
+    view.innerHTML = tabs + `<div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Unità</th><th class="num">Totale</th><th class="num">Taglio MUR</th><th class="num">A.1</th><th class="num">A.2.1</th><th class="num">B</th><th class="num">C</th><th class="num">D</th><th class="num">E</th><th class="num">Da ripartire</th><th class="num">Speso</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr class="click" data-u="${r.u.id}"><td>${unitTag(r.u.id)}</td><td class="num"><div class="tiny">${red(eur(r.b.original_total))}</div><b>${eur(r.b.total_locked)}</b></td><td class="num">−${(cutMur(r.b) * 100).toFixed(2).replace('.', ',')}%</td>${['A1', 'A2.1', 'B', 'C', 'D', 'E'].map((k) => cell(r, k)).join('')}<td class="num" ${r.b.total_locked - r.planned > 1 ? 'style="color:var(--warn)"' : ''}>${eur(r.b.total_locked - r.planned)}</td><td class="num">${eur(r.spent)}</td></tr>`).join('')}
+      </tbody><tfoot><tr><td>Totale</td><td class="num"><div class="tiny">${red(eur(T((r) => +r.b.original_total)))}</div>${eur(T((r) => +r.b.total_locked))}</td><td></td>${['A1', 'A2.1', 'B', 'C', 'D', 'E'].map((k) => `<td class="num">${k === 'A1' ? '' : `<div class="tiny">${red(eur(T((r) => r.g(k, 'original'))))}</div>`}${eur(T((r) => r.g(k)))}</td>`).join('')}<td class="num">${eur(T((r) => r.b.total_locked - r.planned))}</td><td class="num">${eur(T((r) => r.spent))}</td></tr></tfoot></table></div>
+      <div class="row tiny muted" style="gap:16px;margin-top:10px">${red('■')} proposta originale<b style="color:var(--text)">■ ripartizione attuale</b></div>
+      <p class="tiny muted" style="margin-top:6px">Totali dall'Allegato A del MUR: A.1 invariato, contributo MUR ridotto del 22,10% per tutte le unità. UNIMI-Papiri è dentro la voce B di UNIMI.</p></div>`;
   } else {
     const u = unit(sel), b = ub.find((x) => x.unit_id === sel), its = items.filter((i) => i.unit_id === sel), sub = !!u.parent_id;
     const can = canManageUnit(sel), cap = sub ? +b.allocation_from_parent_b : +b.total_locked;
@@ -125,31 +131,39 @@ export async function budgetPage(view, args) {
     const children = S.units.filter((x) => x.parent_id === sel);
     const order = sub ? ['A2.1', 'C', 'D', 'E'] : ['A1', 'A2.1', 'B', 'C', 'D', 'E'];
     const mis = misOf(sel);
+    const differs = its.some((i) => i.reference != null && Math.abs(+i.reference - +i.planned) > 0.005);
     view.innerHTML = tabs + `<div class="stack">
-      <div class="grid g4"><div class="card stat"><div class="k">${sub ? 'Assegnato da ' + esc(unit(u.parent_id).name) : 'Totale bloccato'}</div><div class="v">${eur(cap)}</div><div class="s">${sub ? 'parte della voce B' : `A.1 ${eur(b.a1_locked)} + MUR ${eur(b.mur_contribution)}`}</div></div>
-        <div class="card stat"><div class="k">Ripartito</div><div class="v">${eur(planned)}</div><div class="s">${cap ? pct(planned / cap) : '-'} del disponibile</div></div>
+      <div class="grid g3">
+        <div class="card stat"><div class="k">${sub ? 'Assegnato da ' + esc(unit(u.parent_id).name) : 'Totale dell\'unità'}</div><div class="v">${eur(cap)}</div><div class="s">${sub ? 'quota della voce B' : `${red(eur(b.original_total))} nella proposta · −${(cutMur(b) * 100).toFixed(2).replace('.', ',')}% sul contributo MUR`}</div></div>
         <div class="card stat"><div class="k">Da ripartire</div><div class="v" style="${cap - planned > 1 ? 'color:var(--warn)' : ''}">${eur(cap - planned)}</div><div class="s">${cap - planned > 1 ? 'assegnalo alle voci' : 'tutto ripartito'}</div></div>
         <div class="card stat"><div class="k">Speso</div><div class="v">${eur(its.reduce((a, i) => a + +i.spent, 0) + mis)}</div><div class="s">di cui missioni ${eur(mis)}</div></div></div>
-      <div class="card"><div class="card-head"><h2>${esc(u.institution)}</h2>${can ? '<span class="tiny muted">Clicca una voce per modificarla</span>' : '<span class="badge">sola lettura</span>'}</div>
-        <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Voce</th><th class="num">Previsto</th><th class="num">Impegnato</th><th class="num">Speso</th><th class="num">Residuo</th><th style="width:140px"></th></tr></thead><tbody>
+      <div class="card"><div class="card-head"><h2>${esc(u.institution)}</h2><div class="row">${can && !sub && differs ? '<button class="btn small" id="reset">Torna al riferimento</button>' : ''}${can ? '<span class="tiny muted">Clicca una voce per cambiarla</span>' : '<span class="badge">sola lettura</span>'}</div></div>
+        <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Voce</th>${sub ? '' : '<th class="num">Proposta</th><th class="num">Riferimento</th>'}<th class="num">Attuale</th><th class="num">Impegnato</th><th class="num">Speso</th><th class="num">Residuo</th></tr></thead><tbody>
         ${order.map((k) => { const it = its.find((i) => i.item === k) || { planned: 0, committed: 0, spent: 0 }; const sp = +it.spent + (k === 'E' ? mis : 0); const locked = k === 'A1' || k === 'B';
-          return `<tr class="${can && !locked ? 'click' : can && k === 'B' ? 'click' : ''}" data-item="${k}"><td>${esc(ITEM_LABEL[k])}${locked ? ` <span class="lock">🔒 ${k === 'A1' ? 'fissato MUR' : 'calcolato'}</span>` : ''}${it.notes ? `<div class="tiny muted">${esc(it.notes)}</div>` : ''}${k === 'E' && mis ? `<div class="tiny muted">speso include ${eur(mis)} di missioni</div>` : ''}</td>
-          <td class="num">${eur2(it.planned)}</td>${k === 'A1' ? '<td class="num faint">-</td><td class="num faint">-</td><td class="num faint">-</td><td></td>' : `<td class="num">${eur2(it.committed)}</td><td class="num">${eur2(sp)}</td><td class="num">${eur2(+it.planned - sp)}</td><td><div class="bar"><i style="width:${it.planned ? clamp(sp / it.planned, 0, 1) * 100 : 0}%"></i></div></td>`}</tr>`; }).join('')}
-        </tbody></table></div>
-        ${!sub ? '<p class="tiny muted" style="margin-top:10px">A.1 è il cofinanziamento dell\'ente (mesi/persona del personale strutturato). B si aggiorna da sola quando cambia A.2.1.</p>' : ''}</div>
+          const delta = it.reference != null ? +it.planned - +it.reference : 0;
+          return `<tr class="${can && k !== 'A1' ? 'click' : ''}" data-item="${k}"><td>${esc(ITEM_LABEL[k])}${locked ? ` <span class="lock">🔒 ${k === 'A1' ? 'fissato MUR' : 'calcolato'}</span>` : ''}${it.notes ? `<div class="tiny muted">${esc(it.notes)}</div>` : ''}</td>
+          ${sub ? '' : `<td class="num">${red(eur2(it.original))}</td><td class="num muted">${eur2(it.reference)}</td>`}
+          <td class="num"><b>${eur2(it.planned)}</b>${Math.abs(delta) > 0.005 ? `<div class="tiny" style="color:${delta > 0 ? 'var(--ok)' : 'var(--warn)'}">${delta > 0 ? '+' : ''}${eur2(delta)}</div>` : ''}</td>
+          ${k === 'A1' ? '<td class="num faint">-</td><td class="num faint">-</td><td class="num faint">-</td>' : `<td class="num">${eur2(it.committed)}</td><td class="num">${eur2(sp)}</td><td class="num">${eur2(+it.planned - sp)}</td>`}</tr>`; }).join('')}
+        </tbody><tfoot><tr><td>Totale</td>${sub ? '' : `<td class="num">${red(eur2(b.original_total))}</td><td class="num muted">${eur2(its.reduce((a, i) => a + +(i.reference || 0), 0))}</td>`}<td class="num">${eur2(planned)}</td><td class="num">${eur2(its.reduce((a, i) => a + +i.committed, 0))}</td><td class="num">${eur2(its.reduce((a, i) => a + +i.spent, 0) + mis)}</td><td></td></tr></tfoot></table></div>
+        ${sub ? '' : legend + `<p class="tiny muted" style="margin-top:8px">Il MUR ha ridotto il contributo del ${(cutMur(b) * 100).toFixed(2).replace('.', ',')}% e lasciato invariato A.1. Il <b>riferimento</b> applica lo stesso taglio a A.2.1, C, D ed E (−${((1 - +b.items_cut_factor) * 100).toFixed(2).replace('.', ',')}%): è un po' più del ${(cutMur(b) * 100).toFixed(2).replace('.', ',')}% perché B resta il 45% di A.1 + A.2.1 e A.1 non si riduce. La colonna <b>attuale</b> parte dal riferimento e il responsabile di unità la cambia come preferisce, entro il totale.</p>`}</div>
       ${children.map((c) => { const cb = ub.find((x) => x.unit_id === c.id); const bB = +(its.find((i) => i.item === 'B')?.planned || 0); return cb ? `<div class="card"><div class="card-head"><h2>Sottounità ${esc(c.name)}</h2>${can ? `<button class="btn" data-alloc="${c.id}">Modifica assegnazione</button>` : ''}</div><p class="small">Assegnati dalla voce B: <b>${eur(cb.allocation_from_parent_b)}</b> su ${eur(bB)} · responsabile ${esc(S.people.find((p) => p.unit_id === c.id && p.role === 'sub_ru')?.full_name || '-')}</p></div>` : ''; }).join('')}
-      <div class="card"><h2>Storico modifiche</h2>${log.filter((l) => l.unit_id === sel || l.unit_id?.startsWith(sel)).length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Quando</th><th>Chi</th><th>Voce</th><th>Campo</th><th class="num">Da</th><th class="num">A</th><th>Motivo</th></tr></thead><tbody>${log.filter((l) => l.unit_id === sel).slice(0, 60).map((l) => `<tr><td class="small">${fmtDT(l.changed_at)}</td><td class="small">${esc(person(l.changed_by)?.full_name || 'sistema')}</td><td>${esc(l.item)}</td><td class="small">${esc(l.field)}</td><td class="num">${eur2(l.old_value)}</td><td class="num">${eur2(l.new_value)}</td><td class="small">${esc(l.reason || '')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Nessuna modifica</div>'}</div>
+      <div class="card"><h2>Storico modifiche</h2>${log.filter((l) => l.unit_id === sel).length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Quando</th><th>Chi</th><th>Voce</th><th>Campo</th><th class="num">Da</th><th class="num">A</th><th>Motivo</th></tr></thead><tbody>${log.filter((l) => l.unit_id === sel).slice(0, 60).map((l) => `<tr><td class="small">${fmtDT(l.changed_at)}</td><td class="small">${esc(person(l.changed_by)?.full_name || 'sistema')}</td><td>${esc(l.item)}</td><td class="small">${esc(l.field)}</td><td class="num">${eur2(l.old_value)}</td><td class="num">${eur2(l.new_value)}</td><td class="small">${esc(l.reason || '')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Nessuna modifica</div>'}</div>
     </div>`;
     if (can) $$('[data-item]', view).forEach((tr) => { const k = tr.dataset.item; if (k === 'A1') return; tr.onclick = () => itemForm(sel, its.find((i) => i.item === k), k === 'B', cap - planned); });
     $$('[data-alloc]', view).forEach((bt) => bt.onclick = () => allocForm(bt.dataset.alloc, ub.find((x) => x.unit_id === bt.dataset.alloc)));
+    $('#reset')?.addEventListener('click', (e) => {
+      const bt = e.currentTarget; if (!bt.dataset.armed) { bt.dataset.armed = 1; bt.textContent = 'Conferma: riporta tutte le voci al riferimento'; return; }
+      q(sb.rpc('reset_budget_to_reference', { p_unit: sel, p_reason: null })).then(() => { toast('Voci riportate al riferimento'); rerender(); }).catch(fail);
+    });
   }
   $$('.tabs button', view).forEach((bt) => bt.onclick = () => location.hash = `#/budget/${bt.dataset.u}`);
   $$('tr[data-u]', view).forEach((tr) => tr.onclick = () => location.hash = `#/budget/${tr.dataset.u}`);
 }
 function itemForm(u, it, isB, free) {
   modal({ title: `${unit(u).name} · ${ITEM_LABEL[it.item]}`,
-    body: `<form id="bf" class="form-grid">
-      <label class="field"><span>Previsto (€)</span><input type="number" name="planned" step="0.01" min="0" value="${it.planned}" ${isB ? 'disabled' : ''}></label>
+    body: `${it.reference != null ? `<p class="small" style="margin-bottom:14px"><span style="color:var(--bad)">Proposta ${eur2(it.original)}</span> · riferimento dopo il taglio <b>${eur2(it.reference)}</b></p>` : ''}<form id="bf" class="form-grid">
+      <label class="field"><span>Attuale (€)</span><input type="number" name="planned" step="0.01" min="0" value="${it.planned}" ${isB ? 'disabled' : ''}></label>
       <div class="field"><span>Ancora da ripartire</span><div style="padding-top:10px"><b>${eur2(free)}</b></div></div>
       <label class="field"><span>Impegnato (€)</span><input type="number" name="committed" step="0.01" min="0" value="${it.committed}"></label>
       <label class="field"><span>Speso (€)${it.item === 'E' ? ' esclusi viaggi' : ''}</span><input type="number" name="spent" step="0.01" min="0" value="${it.spent}"></label>
@@ -330,9 +344,9 @@ export async function archivePage(view) {
 export async function chatPage(view, args) {
   const chId = args[0] || 'generale';
   const ch = S.channels.find((c) => c.id === chId) || S.channels[0];
-  setTitle('Chat', `#${esc(ch.name)}${ch.task_id ? ' · ' + esc(S.tasks.find((t) => t.id === ch.task_id)?.title || '') : ch.wp_id ? ' · ' + esc(S.wps.find((w) => w.id === ch.wp_id)?.title || '') : ''}`);
-  const groups = [['Consorzio', S.channels.filter((c) => ['general', 'social'].includes(c.kind))], ['Work package', S.channels.filter((c) => c.kind === 'wp')], ['Task', S.channels.filter((c) => c.kind === 'task')]];
-  view.innerHTML = `<div class="chat" id="chat"><div class="chans">${groups.map(([g, cs]) => `<div class="grp">${g}</div>${cs.map((c) => `<a href="#/chat/${c.id}" class="${c.id === ch.id ? 'on' : ''} ${S.unreadChans[c.id] ? 'unread' : ''}"># ${esc(c.name)}${S.unreadChans[c.id] && c.id !== ch.id ? `<span class="count">${S.unreadChans[c.id]}</span>` : ''}</a>`).join('')}`).join('')}</div>
+  setTitle('Chat', `#${esc(ch.name)}${ch.task_id ? ' · resp. ' + esc(unit(S.tasks.find((t) => t.id === ch.task_id)?.resp_unit)?.name || '-') : ''}`);
+  const groups = [['Consorzio', S.channels.filter((c) => ['general', 'social'].includes(c.kind))], ['Task', S.channels.filter((c) => c.kind === 'task')]];
+  view.innerHTML = `<div class="chat" id="chat"><div class="chans">${groups.map(([g, cs]) => `<div class="grp">${g}</div>${cs.map((c) => `<a href="#/chat/${c.id}" title="${esc(c.name)}" class="${c.id === ch.id ? 'on' : ''} ${S.unreadChans[c.id] ? 'unread' : ''}"><span class="cn"># ${esc(c.name)}</span>${S.unreadChans[c.id] && c.id !== ch.id ? `<span class="count">${S.unreadChans[c.id]}</span>` : ''}</a>`).join('')}`).join('')}</div>
     <div class="pane"><div class="pane-head row"><button class="btn small" id="show-chans" style="display:none">Canali</button><b># ${esc(ch.name)}</b><span class="tiny muted">Scrivi @ per menzionare una persona, @${esc(S.me.unit_id)} per un'unità, @tutti per tutti</span></div>
       <div class="msgs" id="msgs"><div class="empty">Caricamento…</div></div>
       <form class="composer" id="cf"><div class="row" style="flex-wrap:nowrap;align-items:flex-end"><textarea id="ct" placeholder="Scrivi in #${esc(ch.name)}…" aria-label="Messaggio" rows="1"></textarea><button class="btn primary" type="submit">Invia</button></div></form></div></div>`;

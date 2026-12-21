@@ -20,7 +20,7 @@ export function toast(msg, err = false) {
   const t = document.createElement('div'); t.textContent = msg; if (err) t.className = 'err';
   $('#toast').appendChild(t); setTimeout(() => t.remove(), err ? 6000 : 3000);
 }
-export function fail(e) { console.error(e); toast(e?.message || String(e), true); }
+export function fail(e) { console.error(e); const m = (e?.message || String(e)).replace(/(\d+\.\d{2}) €/g, (_, n) => eur2(n)); toast(m, true); }
 
 /* project calendar */
 export const START = new Date(CONFIG.start + 'T00:00:00');
@@ -131,7 +131,7 @@ export async function loadCore() {
     q(sb.from('channels').select('*').order('sort')),
   ]);
   Object.assign(S, { units, people, wps, tasks, deliverables, milestones, kpis, channels });
-  S.me = people.find((p) => p.user_id === S.session.user.id) || null;
+  S.me = people.find((p) => p.user_id === S.session.user.id && p.approved && p.active) || null;
 }
 export async function loadNotifs() {
   if (!S.me) return;
@@ -203,8 +203,10 @@ function toggleNotifs() {
 }
 export function setTitle(t, sub = '') { $('#page-title').innerHTML = `<h1>${esc(t)}</h1>${sub ? `<p>${sub}</p>` : ''}`; document.title = `${t} · POMODORO`; }
 
-let cleanup = null;
-async function render() {
+let cleanup = null, renderChain = Promise.resolve();
+// le pagine si disegnano una alla volta, così due navigazioni rapide non si sovrappongono
+function render() { renderChain = renderChain.then(doRender, doRender); return renderChain; }
+async function doRender() {
   if (!S.me) return;
   $('#side')?.classList.remove('open'); $('.scrim')?.remove(); $('.notif-pop')?.remove();
   if (cleanup) { try { cleanup(); } catch {} cleanup = null; }
@@ -243,7 +245,7 @@ function loginView(msg = '') {
       if (mode === 'in') { const { error } = await sb.auth.signInWithPassword({ email: f.email, password: f.password }); if (error) throw error; }
       else if (mode === 'up') {
         const { data, error } = await sb.auth.signUp({ email: f.email, password: f.password, options: { emailRedirectTo: redirect } });
-        if (error) throw new Error(/registrato|Database error/i.test(error.message) ? "Questo indirizzo non è registrato nel consorzio. Chiedi al tuo responsabile di unità di aggiungerti." : error.message);
+        if (error) throw new Error(/registrato|Database error/i.test(error.message) ? "Questo indirizzo non è registrato nel consorzio o la richiesta non è ancora stata approvata dal PI. Chiedi al tuo responsabile di unità." : error.message);
         if (!data.session) loginView('Controlla la posta: ti abbiamo inviato un link per confermare l’indirizzo.');
       } else { const { error } = await sb.auth.resetPasswordForEmail(f.email, { redirectTo: redirect + '#/profilo' }); if (error) throw error; toast('Link inviato, controlla la posta'); }
     } catch (err) { fail(err); } finally { btn.disabled = false; }
@@ -266,9 +268,10 @@ async function boot(session) {
 export async function signOut() { await sb.auth.signOut(); location.hash = ''; location.reload(); }
 
 window.addEventListener('hashchange', render);
-let booted = false;
+// Le chiamate a Supabase non vanno attese dentro onAuthStateChange: si rinviano con setTimeout.
 sb.auth.onAuthStateChange((ev, session) => {
-  if (ev === 'PASSWORD_RECOVERY') { booted = true; boot(session).then(() => { location.hash = '#/profilo'; toast('Imposta la nuova password nel profilo'); }); return; }
-  if (ev === 'SIGNED_OUT') { S.me = null; loginView(); return; }
-  if (ev === 'INITIAL_SESSION' || (ev === 'SIGNED_IN' && !booted)) { booted = true; boot(session); }
+  if (ev === 'PASSWORD_RECOVERY') { setTimeout(() => boot(session).then(() => { location.hash = '#/profilo'; toast('Imposta la nuova password nel profilo'); })); return; }
+  if (ev === 'SIGNED_OUT') { S.me = null; S.session = null; loginView(); return; }
+  if (ev === 'INITIAL_SESSION' || (ev === 'SIGNED_IN' && !S.me)) setTimeout(() => boot(session));
+  else if (session) S.session = session;
 });

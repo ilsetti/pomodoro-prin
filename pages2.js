@@ -14,7 +14,10 @@ export async function peoplePage(view) {
   const [hires, costs] = await Promise.all([q(sb.from('hires').select('*').order('created_at')), q(sb.from('hire_costs').select('*'))]);
   const costOf = (id) => costs.find((c) => c.hire_id === id);
   const canAddPeople = isRU();
+  const pending = S.people.filter((p) => !p.approved);
   view.innerHTML = `<div class="stack">
+    ${isPI() && pending.length ? `<div class="card" style="border-color:var(--gold)"><h2>Richieste di accesso da approvare</h2><div class="list">${pending.map((p) => `<div class="li">${avatar(p, 28)}<div style="flex:1;min-width:0"><div class="small"><b>${esc(p.full_name)}</b> · ${esc(p.email)}</div><div class="tiny muted">${esc(unit(p.unit_id)?.name)} · ${esc(p.qualification || '')} · richiesta di ${esc(person(p.requested_by)?.full_name || '-')}</div></div><button class="btn small primary" data-approve="${p.id}">Approva</button><button class="btn small danger" data-reject="${p.id}">Rifiuta</button></div>`).join('')}</div>
+      <p class="tiny muted" style="margin-top:8px">Approvando, l'email viene abilitata e la persona può creare la propria password con «Primo accesso». Il responsabile che l'ha chiesta riceve una notifica.</p></div>` : ''}
     <div class="card"><div class="card-head"><h2>Personale reclutato</h2>${isRU() ? '<button class="btn primary" id="add-hire">Aggiungi contratto</button>' : ''}</div>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Unità</th><th>Persona</th><th>Posizione</th><th>Periodo</th><th>Task</th><th>Stato</th>${costs.length ? '<th class="num">Costo</th>' : ''}</tr></thead><tbody>
       ${hires.map((h) => `<tr class="click" data-h="${h.id}"><td>${unitTag(h.unit_id)}</td><td>${esc(h.person_name || '-')}${h.email ? `<div class="tiny muted">${esc(h.email)}</div>` : ''}</td><td>${esc(h.position || '')}<div class="tiny muted">${esc(h.contract_type || '')}</div></td>
@@ -22,12 +25,22 @@ export async function peoplePage(view) {
       </tbody></table></div><p class="tiny muted" style="margin-top:10px">I contratti «previsti» vengono dalla proposta, prima della rimodulazione del budget. Il costo di un contratto lo vedono solo la sua unità e il PI.</p></div>
     <div class="card"><div class="card-head"><h2>Persone con accesso all'app</h2>${canAddPeople ? '<button class="btn" id="add-person">Aggiungi persona</button>' : ''}</div>
       <div class="grid g3">${S.units.map((u) => `<div><div class="row" style="margin-bottom:8px">${unitTag(u.id)}<span class="tiny muted">${esc(u.city || '')}</span></div><div class="list">
-        ${S.people.filter((p) => p.unit_id === u.id).map((p) => `<div class="li ${canEditPerson(p) ? 'click' : ''}" data-p="${p.id}" style="${canEditPerson(p) ? 'cursor:pointer' : ''}">${avatar(p, 28)}<div style="min-width:0"><div class="small"><b>${esc(p.full_name)}</b>${p.active ? '' : ' <span class="badge">disattivo</span>'}</div><div class="tiny muted">${esc(roleLabel[p.role])}${p.qualification ? ' · ' + esc(p.qualification) : ''}</div><div class="tiny muted">${p.user_id ? 'accesso attivo' : 'non ha ancora effettuato l’accesso'}</div></div></div>`).join('') || '<div class="tiny faint">Nessuno</div>'}
+        ${S.people.filter((p) => p.unit_id === u.id).map((p) => `<div class="li ${canEditPerson(p) ? 'click' : ''}" data-p="${p.id}" style="${canEditPerson(p) ? 'cursor:pointer' : ''}">${avatar(p, 28)}<div style="min-width:0"><div class="small"><b>${esc(p.full_name)}</b>${p.active ? '' : ' <span class="badge">disattivo</span>'}</div><div class="tiny muted">${esc(roleLabel[p.role])}${p.qualification ? ' · ' + esc(p.qualification) : ''}</div><div class="tiny muted">${!p.approved ? '<span class="badge warn">in attesa di approvazione del PI</span>' : p.user_id ? 'accesso attivo' : 'non ha ancora effettuato l’accesso'}</div></div></div>`).join('') || '<div class="tiny faint">Nessuno</div>'}
       </div></div>`).join('')}</div></div></div>`;
   $('#add-hire')?.addEventListener('click', () => hireForm({ unit_id: isPI() ? 'UNIRM3' : S.me.unit_id, status: 'previsto', task_ids: [] }, null));
   $$('[data-h]', view).forEach((tr) => tr.onclick = () => { const h = hires.find((x) => x.id === tr.dataset.h); hireForm(h, costOf(h.id)); });
   $('#add-person')?.addEventListener('click', () => personForm({ unit_id: S.me.unit_id, role: 'member', active: true }));
   $$('[data-p]', view).forEach((li) => { const p = person(li.dataset.p); if (canEditPerson(p)) li.onclick = () => personForm(p); });
+  $$('[data-approve]', view).forEach((b) => b.onclick = async () => { try { await q(sb.from('people').update({ approved: true }).eq('id', b.dataset.approve)); await loadCore(); toast('Accesso approvato'); rerender(); } catch (e) { fail(e); } });
+  $$('[data-reject]', view).forEach((b) => b.onclick = async () => {
+    if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = 'Conferma rifiuto'; return; }
+    const p = person(b.dataset.reject);
+    try {
+      await q(sb.from('people').delete().eq('id', p.id));
+      if (p.requested_by) await sb.from('notifications').insert({ person_id: p.requested_by, kind: 'approvazione', title: 'Richiesta di accesso non approvata', body: `La richiesta per ${p.full_name} non è stata approvata dal PI.`, link: '#/personale' });
+      await loadCore(); toast('Richiesta rifiutata'); rerender();
+    } catch (e) { fail(e); }
+  });
 }
 function canEditPerson(p) { return isPI() || (p.role === 'member' && canManageUnit(p.unit_id)); }
 function hireForm(h, cost) {
@@ -47,7 +60,7 @@ function hireForm(h, cost) {
       ${can ? `<label class="field"><span>Costo (visibile solo all'unità e al PI)</span><input type="number" name="cost" min="0" step="0.01" value="${cost?.amount ?? ''}"></label>` : ''}
       <div class="field full"><span>Task</span>${taskChecks('task_ids', h.task_ids || [])}</div>
       <label class="field full"><span>Note</span><textarea name="notes">${esc(h.notes || '')}</textarea></label>
-      ${isNew ? '<label class="full row" style="gap:8px"><input type="checkbox" name="grant_access"> Dai anche accesso all\'app a questa persona (serve l\'email)</label>' : ''}
+      ${isNew ? `<label class="full row" style="gap:8px"><input type="checkbox" name="grant_access"> ${isPI() ? 'Dai anche accesso all’app a questa persona (serve l’email)' : 'Chiedi al PI di dare accesso all’app a questa persona (serve l’email)'}</label>` : ''}
     </form>`,
     foot: can ? `${delBtn(!isNew)}<button class="btn" data-close>Annulla</button><button class="btn primary" id="hs">Salva</button>` : '<button class="btn" data-close>Chiudi</button>',
     onMount: (el, close) => {
@@ -58,7 +71,7 @@ function hireForm(h, cost) {
           if (isNew) id = (await q(sb.from('hires').insert({ ...f, created_by: S.me.id }).select('id')))[0].id; else await q(sb.from('hires').update(f).eq('id', h.id));
           if (amount != null) await q(sb.from('hire_costs').upsert({ hire_id: id, amount }));
           if (grant && f.email && f.person_name && !S.people.some((p) => p.email.toLowerCase() === f.email.toLowerCase())) { await q(sb.from('people').insert({ full_name: f.person_name, email: f.email.toLowerCase(), unit_id: f.unit_id, role: 'member', qualification: f.position })); await loadCore(); }
-          close(); toast('Salvato'); rerender();
+          close(); toast(grant && !isPI() ? 'Salvato. La richiesta di accesso è stata inviata al PI' : 'Salvato'); rerender();
         } catch (e) { fail(e); }
       });
       armDelete(el, async () => { try { await q(sb.from('hires').delete().eq('id', h.id)); close(); rerender(); } catch (e) { fail(e); } });
@@ -76,13 +89,13 @@ function personForm(p) {
       <label class="field"><span>Qualifica</span><input type="text" name="qualification" value="${esc(p.qualification || '')}"></label>
       <label class="field"><span>Mesi/persona previsti</span><input type="number" name="months_planned" step="0.5" min="0" value="${p.months_planned ?? ''}"></label>
       ${isNew ? '' : `<label class="full row" style="gap:8px"><input type="checkbox" name="active" ${p.active ? 'checked' : ''}> Accesso attivo</label>`}
-    </form><p class="tiny muted" style="margin-top:10px">Dopo il salvataggio, la persona va su questa app, sceglie «Primo accesso» e crea la propria password con questa email.</p>`,
+    </form><p class="tiny muted" style="margin-top:10px">${pi ? 'Dopo il salvataggio, la persona va su questa app, sceglie «Primo accesso» e crea la propria password con questa email.' : 'La richiesta arriva al PI: dopo l’approvazione la persona sceglie «Primo accesso» e crea la propria password con questa email.'}</p>`,
     foot: '<button class="btn" data-close>Annulla</button><button class="btn primary" id="ps">Salva</button>',
     onMount: (el, close) => $('#ps', el).onclick = async () => {
       const f = formData($('#pf', el)); if (!f.full_name) return toast('Serve il nome', true);
       if (!pi) { f.role = 'member'; if (!isNew) delete f.email; }
       if (f.email) f.email = f.email.toLowerCase();
-      try { if (isNew) await q(sb.from('people').insert(f)); else await q(sb.from('people').update(f).eq('id', p.id)); await loadCore(); close(); toast('Salvato'); rerender(); } catch (e) { fail(e); }
+      try { if (isNew) await q(sb.from('people').insert(f)); else await q(sb.from('people').update(f).eq('id', p.id)); await loadCore(); close(); toast(isNew && !pi ? 'Richiesta inviata al PI: la persona potrà entrare dopo l’approvazione' : 'Salvato'); rerender(); } catch (e) { fail(e); }
     } });
 }
 
@@ -121,7 +134,7 @@ export async function budgetPage(view, args) {
         <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Voce</th><th class="num">Previsto</th><th class="num">Impegnato</th><th class="num">Speso</th><th class="num">Residuo</th><th style="width:140px"></th></tr></thead><tbody>
         ${order.map((k) => { const it = its.find((i) => i.item === k) || { planned: 0, committed: 0, spent: 0 }; const sp = +it.spent + (k === 'E' ? mis : 0); const locked = k === 'A1' || k === 'B';
           return `<tr class="${can && !locked ? 'click' : can && k === 'B' ? 'click' : ''}" data-item="${k}"><td>${esc(ITEM_LABEL[k])}${locked ? ` <span class="lock">🔒 ${k === 'A1' ? 'fissato MUR' : 'calcolato'}</span>` : ''}${it.notes ? `<div class="tiny muted">${esc(it.notes)}</div>` : ''}${k === 'E' && mis ? `<div class="tiny muted">speso include ${eur(mis)} di missioni</div>` : ''}</td>
-          <td class="num">${eur2(it.planned)}</td><td class="num">${eur2(it.committed)}</td><td class="num">${eur2(sp)}</td><td class="num">${eur2(+it.planned - sp)}</td><td><div class="bar"><i style="width:${it.planned ? clamp(sp / it.planned, 0, 1) * 100 : 0}%"></i></div></td></tr>`; }).join('')}
+          <td class="num">${eur2(it.planned)}</td>${k === 'A1' ? '<td class="num faint">-</td><td class="num faint">-</td><td class="num faint">-</td><td></td>' : `<td class="num">${eur2(it.committed)}</td><td class="num">${eur2(sp)}</td><td class="num">${eur2(+it.planned - sp)}</td><td><div class="bar"><i style="width:${it.planned ? clamp(sp / it.planned, 0, 1) * 100 : 0}%"></i></div></td>`}</tr>`; }).join('')}
         </tbody></table></div>
         ${!sub ? '<p class="tiny muted" style="margin-top:10px">A.1 è il cofinanziamento dell\'ente (mesi/persona del personale strutturato). B si aggiorna da sola quando cambia A.2.1.</p>' : ''}</div>
       ${children.map((c) => { const cb = ub.find((x) => x.unit_id === c.id); const bB = +(its.find((i) => i.item === 'B')?.planned || 0); return cb ? `<div class="card"><div class="card-head"><h2>Sottounità ${esc(c.name)}</h2>${can ? `<button class="btn" data-alloc="${c.id}">Modifica assegnazione</button>` : ''}</div><p class="small">Assegnati dalla voce B: <b>${eur(cb.allocation_from_parent_b)}</b> su ${eur(bB)} · responsabile ${esc(S.people.find((p) => p.unit_id === c.id && p.role === 'sub_ru')?.full_name || '-')}</p></div>` : ''; }).join('')}

@@ -43,11 +43,8 @@ async function dashboard(view) {
   if (m > 0 && expFrac - delivFrac > 0.2) alerts.push(`L'avanzamento dei deliverable (${pct(delivFrac)}) è indietro rispetto al previsto per questo mese (${pct(expFrac)}).`);
   if (m > 0 && budVisible && opPlanned && spentFrac - timeFrac > 0.2) alerts.push(`La spesa operativa (${pct(spentFrac)}) corre più veloce del tempo trascorso (${pct(timeFrac)}).`);
   if (m > 6 && budVisible && opPlanned && timeFrac - spentFrac > 0.3) alerts.push(`La spesa operativa (${pct(spentFrac)}) è molto indietro rispetto al tempo trascorso (${pct(timeFrac)}).`);
-  for (const b of budUnits) {
-    const sum = items.filter((i) => i.unit_id === b.unit_id).reduce((a, i) => a + +i.planned, 0);
-    const cap = unit(b.unit_id)?.parent_id ? +b.allocation_from_parent_b : +b.total_locked;
-    if (cap - sum > 1) alerts.push(`${unit(b.unit_id).name}: ${eur(cap - sum)} di budget ancora da ripartire tra le voci.`);
-  }
+  const toSplit = budUnits.map((b) => { const sum = items.filter((i) => i.unit_id === b.unit_id).reduce((a, i) => a + +i.planned, 0); const cap = unit(b.unit_id)?.parent_id ? +b.allocation_from_parent_b : +b.total_locked; return [unit(b.unit_id).name, cap - sum]; }).filter(([, v]) => v > 1);
+  if (toSplit.length) alerts.push(`Budget ancora da ripartire tra le voci: ${toSplit.map(([n, v]) => `${n} ${eur(v)}`).join(' · ')}.`);
   const overdue = dels.filter((d) => m > d.due_m && d.status !== 'validato' && d.status !== 'consegnato');
   overdue.forEach((d) => alerts.push(`${d.id} «${d.title}» era previsto a M${d.due_m} (${fmtDate(iso(mEnd(d.due_m)))}).`));
 
@@ -106,11 +103,11 @@ async function plan(view) {
   setTitle('Work plan', 'WP, task, deliverable e milestone · le date sono quelle della descrizione dei WP');
   const products = await q(sb.from('products').select('id,title,kind,task_ids,deliverable_ids,validated'));
   const m = currentMonth();
-  const W = 34, LBL = 300, ROW = 30, months = CONFIG.months;
+  const W = 24, LBL = 250, ROW = 30, months = CONFIG.months;
   const rows = [];
   S.wps.forEach((w) => { rows.push({ wp: w }); S.tasks.filter((t) => t.wp_id === w.id).forEach((t) => rows.push({ t })); });
   const H = 34 + rows.length * ROW + 10, Wt = LBL + months * W + 10;
-  let svg = `<svg class="gantt" viewBox="0 0 ${Wt} ${H}" width="${Wt}" height="${H}" role="img" aria-label="Diagramma di Gantt">`;
+  let svg = `<svg class="gantt" viewBox="0 0 ${Wt} ${H}" style="width:100%;min-width:860px;height:auto" role="img" aria-label="Diagramma di Gantt">`;
   for (let i = 0; i < months; i++) {
     const x = LBL + i * W;
     if (i % 12 === 0) svg += `<rect x="${x}" y="0" width="${W * 12}" height="${H}" fill="${(i / 12) % 2 ? '#FBF5E8' : '#FFFCF5'}"/><text x="${x + 6}" y="13" font-size="11" fill="#7A6748" font-weight="600">Anno ${i / 12 + 1}</text>`;
@@ -122,7 +119,7 @@ async function plan(view) {
     if (r.wp) { svg += `<rect x="0" y="${y}" width="${Wt}" height="${ROW}" fill="#F7EBCB" opacity=".55"/><text class="wp" x="10" y="${y + 19}">${esc(r.wp.id)} · ${esc(r.wp.title)}</text>`; return; }
     const t = r.t, u = unit(t.resp_unit), col = u?.color || '#B8862B';
     const x0 = LBL + (t.start_m - 1) * W, x1 = LBL + t.end_m * W;
-    svg += `<text class="lbl" x="18" y="${y + 19}">${esc(t.id)}  ${esc(t.title.length > 34 ? t.title.slice(0, 33) + '…' : t.title)}</text>`;
+    svg += `<text class="lbl" x="18" y="${y + 19}">${esc(t.id)}  ${esc(t.title.length > 28 ? t.title.slice(0, 27) + '…' : t.title)}</text>`;
     svg += `<g class="task-bar" data-task="${t.id}" tabindex="0" role="button" aria-label="${esc(t.id)}"><rect x="${x0}" y="${y + 7}" width="${x1 - x0}" height="16" rx="5" fill="${col}" opacity=".28"/><rect x="${x0}" y="${y + 7}" width="${(x1 - x0) * t.progress / 100}" height="16" rx="5" fill="${col}"/></g>`;
     S.deliverables.filter((d) => (d.task_ids || []).includes(t.id)).forEach((d) => {
       const cx = LBL + d.due_m * W, cy = y + 15, f = d.status === 'validato' ? '#4F8A5B' : d.status === 'consegnato' ? '#3C6F9A' : '#FFFCF5';

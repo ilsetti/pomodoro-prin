@@ -23,10 +23,12 @@ async function dashboard(view) {
   const delivFrac = dels.length ? dels.reduce((a, d) => a + delivScore(d), 0) / dels.length : 0;
   const expFrac = dels.length ? dels.reduce((a, d) => a + expectedDeliv(d, m), 0) / dels.length : 0;
 
-  const [items, missions, hires, myActions] = await Promise.all([
+  const [items, missions, hires, myActions, meets] = await Promise.all([
     q(sb.from('budget_items').select('unit_id,item,planned,spent')), q(sb.from('missions').select('unit_id,cost')),
     q(sb.from('hires').select('unit_id,person_name,position,end_date')), q(sb.from('action_items').select('*, meetings(title)').eq('assignee', S.me.id).eq('done', false)),
+    q(sb.from('meetings').select('id,title,held_on,starts_at,ends_at,video_url,invitees,status').neq('status', 'conclusa').gte('held_on', iso(new Date())).order('held_on').limit(5)),
   ]);
+  const nextMt = meets.find((x) => !(x.invitees || []).length || x.invitees.includes(S.me.id));
   const budUnits = [...new Set(items.map((i) => i.unit_id))].filter((u) => scope === 'ALL' ? !unit(u)?.parent_id : u === scope);
   let opPlanned = 0, opSpent = 0;
   for (const u of budUnits) {
@@ -57,6 +59,7 @@ async function dashboard(view) {
 
   view.innerHTML = `<div class="stack">
     ${sel ? `<div class="row"><span class="spacer"></span>${sel}</div>` : ''}
+    ${nextMt ? `<div class="card row" style="padding:14px 20px"><span class="badge gold">Prossima riunione</span><a href="#/riunioni/${nextMt.id}" style="flex:1;min-width:0;color:var(--text)"><b>${esc(nextMt.title)}</b> <span class="small muted">· ${fmtDate(nextMt.held_on)}${nextMt.starts_at ? ', ' + new Date(nextMt.starts_at).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : ''}</span></a>${nextMt.video_url && /^https?:\/\//.test(nextMt.video_url) ? `<a class="btn small primary" href="${esc(nextMt.video_url)}" target="_blank" rel="noopener">Entra nella videochiamata</a>` : ''}</div>` : ''}
     ${issues.length ? `<div class="alert"><div><b>Da guardare:</b> ${issues.map(esc).join('; ')}.</div></div>` : ''}
     <div class="grid g3">
       ${stat('Tempo', m ? `M${m}<span class="muted" style="font-size:16px"> / ${CONFIG.months}</span>` : 'M0', m ? `${pct(timeFrac)} del progetto` : 'progetto non ancora iniziato', timeFrac)}

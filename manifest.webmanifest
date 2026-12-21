@@ -1,0 +1,9 @@
+{
+  "name": "POMODORO · PRIN Hybrid",
+  "short_name": "POMODORO",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#F7F1E3",
+  "theme_color": "#F7F1E3",
+  "icons": [{ "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png" }]
+}

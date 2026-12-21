@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>POMODORO · aggiornamenti</title>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  body{margin:0;font-family:Inter,system-ui,sans-serif;color:#3B2A10;background:transparent;font-size:15px;line-height:1.5}
+  .w{padding:4px}
+  .head{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+  .head img{width:34px}
+  .head b{font-family:Cinzel,serif;letter-spacing:.08em;color:#8A6418;font-size:17px}
+  .it{padding:12px 0;border-bottom:1px solid #E9DDC4}
+  .it:last-child{border-bottom:none}
+  .k{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#8A6418;font-weight:600}
+  .t{font-weight:600;margin:2px 0}
+  .t a{color:#3B2A10;text-decoration:none}.t a:hover{text-decoration:underline}
+  .m{font-size:13px;color:#7A6748}
+  .empty{color:#7A6748;font-size:14px}
+</style>
+</head>
+<body>
+<div class="w">
+  <div class="head"><img src="assets/logo.png" alt=""><b>POMODORO</b></div>
+  <div id="list"><p class="empty">Caricamento…</p></div>
+</div>
+<script type="module">
+  import { CONFIG } from './config.js';
+  const p = new URLSearchParams(location.search);
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const url = `${CONFIG.functions}/public-feed?limit=${encodeURIComponent(p.get('limit') || '20')}${p.get('kind') ? '&kind=' + encodeURIComponent(p.get('kind')) : ''}`;
+  try {
+    const { items } = await (await fetch(url)).json();
+    document.getElementById('list').innerHTML = items.length ? items.map((i) => `<div class="it"><div class="k">${esc(i.kind_label)}${i.subtype ? ' · ' + esc(i.subtype) : ''}</div>
+      <div class="t">${i.link && /^https?:/.test(i.link) ? `<a href="${esc(i.link)}" target="_blank" rel="noopener">${esc(i.title)}</a>` : esc(i.title)}</div>
+      <div class="m">${[i.authors, i.venue, i.date ? new Date(i.date + 'T00:00:00').toLocaleDateString('it-IT', { day: 'numeric', month: 'long', year: 'numeric' }) : ''].filter(Boolean).map(esc).join(' · ')}</div></div>`).join('')
+      : '<p class="empty">Nessun aggiornamento pubblicato.</p>';
+  } catch { document.getElementById('list').innerHTML = '<p class="empty">Aggiornamenti non disponibili al momento.</p>'; }
+</script>
+</body>
+</html>

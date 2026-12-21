@@ -117,7 +117,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--gold);bo
 .checks label{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border:1px solid var(--line-2);border-radius:999px;font-size:13px;color:var(--text);cursor:pointer;background:#fff}
 .checks input{accent-color:var(--gold)}
 .tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:18px;overflow-x:auto}
-.tabs button{border:none;background:none;padding:10px 14px;font-size:14px;color:var(--muted);cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap}
+.tabs button{border:none;background:none;padding:10px 12px;font-size:14px;color:var(--muted);cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap}
 .tabs button.on{color:var(--gold-d);border-bottom-color:var(--gold);font-weight:600}
 
 /* modal */

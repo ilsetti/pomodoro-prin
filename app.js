@@ -221,7 +221,7 @@ export const rerender = render;
 function loginView(msg = '') {
   $('#app').innerHTML = `<div class="login"><div class="box">
     <img src="assets/logo.png" alt=""><div class="word">POMODORO</div><div class="sub">PRIN Hybrid 2026 · Area consorzio</div>
-    <div class="card"><div class="tabs" role="tablist"><button class="on" data-t="in">Accedi</button><button data-t="up">Primo accesso</button><button data-t="reset">Password dimenticata</button></div>
+    <div class="card"><div class="tabs" role="tablist"><button class="on" data-t="in">Accedi</button><button data-t="up">Primo accesso</button><button data-t="reset">Recupera password</button></div>
     <form id="auth-form">
       <label class="field"><span>Email istituzionale</span><input type="email" name="email" required autocomplete="email"></label>
       <label class="field" id="pw-field"><span>Password</span><input type="password" name="password" minlength="8" autocomplete="current-password"></label>

@@ -44,7 +44,7 @@ async function dashboard(view) {
   dels.filter((d) => d.status !== 'validato').forEach((d) => up.push({ date: mEnd(d.due_m), label: `${d.id} · ${d.title}`, tag: 'Deliverable' }));
   S.milestones.forEach((x) => up.push({ date: mEnd(x.due_m), label: `${x.id} · ${x.title}`, tag: 'Milestone' }));
   hires.filter((h) => h.end_date && inScope(h.unit_id)).forEach((h) => up.push({ date: new Date(h.end_date + 'T00:00:00'), label: `Fine contratto ${h.person_name || h.position}`, tag: 'Contratto' }));
-  myActions.forEach((a) => a.due_date && up.push({ date: new Date(a.due_date + 'T00:00:00'), label: a.text, tag: 'Per te' }));
+  myActions.forEach((a) => a.due_date && up.push({ date: new Date(a.due_date + 'T00:00:00'), label: a.text.replace(/^\[\d+\] /, ''), tag: 'Per te' }));
   const today = new Date(iso(now) + 'T00:00:00');
   const upcoming = up.filter((x) => x.date >= today).sort((a, b) => a.date - b.date).slice(0, 5);
 

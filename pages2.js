@@ -269,35 +269,146 @@ function spark(pts) {
 }
 
 /* =============== MEETINGS =============== */
+const pad = (n) => String(n).padStart(2, '0');
+const icsDate = (d) => { const z = new Date(d); return `${z.getUTCFullYear()}${pad(z.getUTCMonth() + 1)}${pad(z.getUTCDate())}T${pad(z.getUTCHours())}${pad(z.getUTCMinutes())}00Z`; };
+const timeOf = (d) => d ? new Date(d).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : '';
+function mtWhen(mt) { return mt.starts_at ? `${fmtDate(mt.held_on)}, ${timeOf(mt.starts_at)}${mt.ends_at ? '-' + timeOf(mt.ends_at) : ''}` : fmtDate(mt.held_on); }
+function mtTimes(mt) { const s = mt.starts_at ? new Date(mt.starts_at) : new Date(mt.held_on + 'T10:00:00'); const e = mt.ends_at ? new Date(mt.ends_at) : new Date(s.getTime() + 3600000); return [s, e]; }
+function mtDetails(mt, points) { return [mt.video_url ? `Collegamento: ${mt.video_url}` : '', mt.location ? `Luogo: ${mt.location}` : '', points.length ? 'Ordine del giorno:\n' + points.map((p, i) => `${i + 1}. ${p.title}`).join('\n') : (mt.agenda || ''), `Scheda nell'app: ${location.origin + location.pathname}#/riunioni/${mt.id}`].filter(Boolean).join('\n\n'); }
+function icsFile(mt, points) {
+  const [s, e] = mtTimes(mt); const esc2 = (t) => String(t || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//POMODORO PRIN//IT', 'METHOD:PUBLISH', 'BEGIN:VEVENT', `UID:mt-${mt.id}@pomodoro-prin`, `DTSTAMP:${icsDate(new Date())}`, `DTSTART:${icsDate(s)}`, `DTEND:${icsDate(e)}`,
+    `SUMMARY:${esc2('POMODORO · ' + mt.title)}`, `DESCRIPTION:${esc2(mtDetails(mt, points))}`, mt.location || mt.video_url ? `LOCATION:${esc2(mt.location || mt.video_url)}` : '', mt.video_url ? `URL:${mt.video_url}` : '', 'END:VEVENT', 'END:VCALENDAR'].filter(Boolean).join('\r\n');
+}
+function calLinks(mt, points) {
+  const [s, e] = mtTimes(mt); const t = encodeURIComponent('POMODORO · ' + mt.title), d = encodeURIComponent(mtDetails(mt, points)), l = encodeURIComponent(mt.location || mt.video_url || '');
+  return { google: `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${t}&dates=${icsDate(s)}/${icsDate(e)}&details=${d}&location=${l}`,
+    outlook: `https://outlook.office.com/calendar/0/deeplink/compose?subject=${t}&startdt=${encodeURIComponent(s.toISOString())}&enddt=${encodeURIComponent(e.toISOString())}&body=${d}&location=${l}` };
+}
+const inviteesOf = (mt) => (mt.invitees || []).length ? mt.invitees.map(person).filter(Boolean) : S.people.filter((p) => p.active && p.approved);
+
 export async function meetingsPage(view, args) {
+  if (args[0] && args[1] === 'live') return liveMeeting(view, args[0]);
   const [meetings, actions] = await Promise.all([q(sb.from('meetings').select('*').order('held_on', { ascending: false })), q(sb.from('action_items').select('*'))]);
   if (args[0]) {
     const mt = meetings.find((x) => x.id === args[0]); if (!mt) { location.hash = '#/riunioni'; return; }
-    setTitle(mt.title, fmtDate(mt.held_on));
-    const acts = actions.filter((a) => a.meeting_id === mt.id);
-    view.innerHTML = `<div class="stack"><div class="row"><a class="btn small" href="#/riunioni">← Riunioni</a><span class="spacer"></span>${isRU() ? '<button class="btn" id="edit">Modifica</button>' : ''}</div>
-      <div class="grid g2"><div class="card"><h2>Ordine del giorno</h2><div class="small" style="white-space:pre-wrap">${esc(mt.agenda || '-')}</div></div><div class="card"><h2>Verbale</h2><div class="small" style="white-space:pre-wrap">${esc(mt.minutes || '-')}</div></div></div>
-      <div class="card"><div class="card-head"><h2>Azioni</h2>${isRU() ? '<button class="btn primary" id="add-act">Nuova azione</button>' : ''}</div><div class="list">${acts.map((a) => `<div class="li"><input type="checkbox" data-a="${a.id}" ${a.done ? 'checked' : ''} ${isRU() || a.assignee === S.me.id ? '' : 'disabled'} aria-label="Fatto"><div style="flex:1"><div class="small" style="${a.done ? 'text-decoration:line-through;color:var(--muted)' : ''}">${esc(a.text)}</div><div class="tiny muted">${esc(person(a.assignee)?.full_name || 'non assegnata')}${a.due_date ? ' · entro ' + fmtDate(a.due_date) : ''}</div></div></div>`).join('') || '<div class="empty">Nessuna azione</div>'}</div></div></div>`;
-    $('#edit')?.addEventListener('click', () => meetingForm(mt));
+    const points = await q(sb.from('meeting_points').select('*').eq('meeting_id', mt.id).order('sort'));
+    setTitle(mt.title, mtWhen(mt));
+    const acts = actions.filter((a) => a.meeting_id === mt.id), inv = inviteesOf(mt), links = calLinks(mt, points);
+    view.innerHTML = `<div class="stack"><div class="row no-print"><a class="btn small" href="#/riunioni">← Riunioni</a><span class="spacer"></span>${isRU() ? '<button class="btn" id="edit">Modifica</button>' : ''}${mt.status !== 'conclusa' ? `<a class="btn primary" href="#/riunioni/${mt.id}/live">${isRU() ? 'Avvia il verbale in diretta' : 'Segui il verbale in diretta'}</a>` : ''}</div>
+      <div class="card no-print"><div class="grid g2"><dl class="kv"><dt>Quando</dt><dd>${esc(mtWhen(mt))}</dd>${mt.location ? `<dt>Luogo</dt><dd>${esc(mt.location)}</dd>` : ''}<dt>Invitati</dt><dd class="small">${(mt.invitees || []).length ? inv.map((p) => esc(p.full_name)).join(', ') : 'tutto il consorzio'}</dd><dt>Stato</dt><dd>${statusBadge(mt.status)}</dd></dl>
+        <div class="stack" style="gap:10px">${mt.video_url && /^https?:\/\//.test(mt.video_url) ? `<a class="btn primary" href="${esc(mt.video_url)}" target="_blank" rel="noopener">Entra nella videochiamata</a>` : ''}
+          <div class="row"><span class="small muted">Aggiungi al calendario:</span><button class="btn small" id="ics">File .ics</button><a class="btn small" href="${esc(links.outlook)}" target="_blank" rel="noopener">Outlook</a><a class="btn small" href="${esc(links.google)}" target="_blank" rel="noopener">Google</a></div>
+          <p class="tiny muted">Chi ha collegato il calendario dal Profilo la vede già comparire da solo, con orario e link.</p></div></div></div>
+      ${mt.minutes ? `<div class="card"><div class="card-head"><h2>Verbale</h2><button class="btn small no-print" onclick="window.print()">Stampa o PDF</button></div><div class="small" style="white-space:pre-wrap;line-height:1.6">${esc(mt.minutes)}</div></div>`
+        : `<div class="card"><h2>Ordine del giorno</h2>${points.length ? `<ol class="small">${points.map((p) => `<li>${esc(p.title)}</li>`).join('')}</ol>` : `<div class="small" style="white-space:pre-wrap">${esc(mt.agenda || '-')}</div>`}</div>`}
+      <div class="card"><div class="card-head"><h2>Azioni</h2></div><div class="list">${acts.map((a) => `<div class="li"><input type="checkbox" data-a="${a.id}" ${a.done ? 'checked' : ''} ${isRU() || a.assignee === S.me.id ? '' : 'disabled'} aria-label="Fatto"><div style="flex:1"><div class="small" style="${a.done ? 'text-decoration:line-through;color:var(--muted)' : ''}">${esc(a.text.replace(/^\[(\d+)\] /, 'Punto $1: '))}</div><div class="tiny muted">${esc(person(a.assignee)?.full_name || 'non assegnata')}${a.due_date ? ' · entro ' + fmtDate(a.due_date) : ''}</div></div></div>`).join('') || '<div class="empty">Nessuna azione</div>'}</div></div></div>`;
+    $('#edit')?.addEventListener('click', () => meetingForm(mt, points));
+    $('#ics').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([icsFile(mt, points)], { type: 'text/calendar' })); a.download = `riunione-${mt.held_on}.ics`; a.click(); };
     $$('[data-a]', view).forEach((c) => c.onchange = async () => { try { await q(sb.from('action_items').update({ done: c.checked }).eq('id', c.dataset.a)); } catch (e) { fail(e); c.checked = !c.checked; } });
-    $('#add-act')?.addEventListener('click', () => modal({ title: 'Nuova azione', body: `<form id="f" class="form-grid"><label class="field full"><span>Cosa</span><input type="text" name="text" required></label><label class="field"><span>Chi</span><select name="assignee">${opt('', '-')}${S.people.map((p) => opt(p.id, p.full_name)).join('')}</select></label><label class="field"><span>Entro</span><input type="date" name="due_date"></label></form>`,
-      foot: '<button class="btn" data-close>Annulla</button><button class="btn primary" id="s">Salva</button>', onMount: (el, close) => $('#s', el).onclick = async () => { const f = formData($('#f', el)); if (!f.text) return; try { await q(sb.from('action_items').insert({ ...f, meeting_id: mt.id })); if (f.assignee && f.assignee !== S.me.id) await sb.from('notifications').insert({ person_id: f.assignee, kind: 'azione', title: 'Nuova azione per te', body: f.text, link: `#/riunioni/${mt.id}` }); close(); rerender(); } catch (e) { fail(e); } } }));
     return;
   }
-  setTitle('Riunioni', 'Ordini del giorno, verbali e azioni assegnate');
-  view.innerHTML = `<div class="card"><div class="card-head"><h2>Riunioni del consorzio</h2>${isRU() ? '<button class="btn primary" id="add">Nuova riunione</button>' : ''}</div><div class="list">
-    ${meetings.map((mt) => { const a = actions.filter((x) => x.meeting_id === mt.id); return `<a class="li" href="#/riunioni/${mt.id}" style="color:inherit"><div class="date-chip"><b>${new Date(mt.held_on).getDate()}</b><small>${new Date(mt.held_on).toLocaleDateString('it-IT', { month: 'short' })} ${String(new Date(mt.held_on).getFullYear()).slice(2)}</small></div><div style="flex:1"><div><b>${esc(mt.title)}</b></div><div class="tiny muted">${a.filter((x) => !x.done).length} azioni aperte su ${a.length}</div></div></a>`; }).join('') || '<div class="empty">Nessuna riunione</div>'}</div></div>`;
-  $('#add')?.addEventListener('click', () => meetingForm({ held_on: iso(new Date()) }));
+  setTitle('Riunioni', 'Inviti con link alla videochiamata, verbale compilato durante la riunione');
+  const today = iso(new Date());
+  const row = (mt) => { const a = actions.filter((x) => x.meeting_id === mt.id); const d = new Date(mt.held_on + 'T00:00:00'); return `<a class="li" href="#/riunioni/${mt.id}" style="color:inherit"><div class="date-chip"><b>${d.getDate()}</b><small>${d.toLocaleDateString('it-IT', { month: 'short' })} ${String(d.getFullYear()).slice(2)}</small></div><div style="flex:1;min-width:0"><div><b>${esc(mt.title)}</b></div><div class="tiny muted">${mt.starts_at ? timeOf(mt.starts_at) + (mt.ends_at ? '-' + timeOf(mt.ends_at) : '') + ' · ' : ''}${mt.video_url ? 'online · ' : ''}${mt.location ? esc(mt.location) + ' · ' : ''}${a.filter((x) => !x.done).length} azioni aperte</div></div>${statusBadge(mt.status)}</a>`; };
+  const next = meetings.filter((x) => x.held_on >= today && x.status !== 'conclusa').reverse(), past = meetings.filter((x) => !(x.held_on >= today && x.status !== 'conclusa'));
+  view.innerHTML = `<div class="stack"><div class="card"><div class="card-head"><h2>In programma</h2>${isRU() ? '<button class="btn primary" id="add">Nuova riunione</button>' : ''}</div><div class="list">${next.map(row).join('') || '<div class="empty">Nessuna riunione in programma</div>'}</div></div>
+    ${past.length ? `<div class="card"><h2>Passate</h2><div class="list">${past.map(row).join('')}</div></div>` : ''}</div>`;
+  $('#add')?.addEventListener('click', () => meetingForm({ held_on: today, status: 'programmata', invitees: [] }, []));
 }
-function meetingForm(mt) {
-  const isNew = !mt.id;
-  modal({ title: isNew ? 'Nuova riunione' : 'Modifica riunione', wide: true, body: `<form id="f" class="form-grid"><label class="field"><span>Titolo</span><input type="text" name="title" required value="${esc(mt.title || '')}"></label><label class="field"><span>Data</span><input type="date" name="held_on" required value="${esc(mt.held_on || '')}"></label>
-    <label class="field full"><span>Ordine del giorno</span><textarea name="agenda">${esc(mt.agenda || '')}</textarea></label><label class="field full"><span>Verbale</span><textarea name="minutes" style="min-height:180px">${esc(mt.minutes || '')}</textarea></label></form>`,
-    foot: `${delBtn(!isNew)}<button class="btn" data-close>Annulla</button><button class="btn primary" id="s">Salva</button>`,
+
+function meetingForm(mt, points) {
+  const isNew = !mt.id, all = !(mt.invitees || []).length;
+  const ppl = S.people.filter((p) => p.active && p.approved);
+  modal({ title: isNew ? 'Nuova riunione' : 'Modifica riunione', wide: true, body: `<form id="f" class="form-grid">
+    <label class="field full"><span>Titolo</span><input type="text" name="title" required value="${esc(mt.title || '')}" placeholder="es. Riunione di consorzio, kick-off WP2…"></label>
+    <label class="field"><span>Data</span><input type="date" name="held_on" required value="${esc(mt.held_on || '')}"></label>
+    <div class="field"><span>Orario</span><div class="row" style="flex-wrap:nowrap"><input type="time" name="t0" value="${mt.starts_at ? timeOf(mt.starts_at) : '10:00'}" aria-label="Inizio"><span>-</span><input type="time" name="t1" value="${mt.ends_at ? timeOf(mt.ends_at) : '11:00'}" aria-label="Fine"></div></div>
+    <label class="field"><span>Link videochiamata (Teams, Zoom, Meet)</span><input type="url" name="video_url" value="${esc(mt.video_url || '')}" placeholder="https://teams.microsoft.com/…"></label>
+    <label class="field"><span>Luogo (se in presenza)</span><input type="text" name="location" value="${esc(mt.location || '')}"></label>
+    <div class="field full"><span>Invitati</span><label class="row" style="gap:6px;color:var(--text)"><input type="checkbox" id="all" ${all ? 'checked' : ''}> Tutto il consorzio</label>
+      <div class="checks" id="who" style="margin-top:6px;${all ? 'display:none' : ''}">${ppl.map((p) => `<label><input type="checkbox" data-multi name="invitees" value="${p.id}" ${(mt.invitees || []).includes(p.id) ? 'checked' : ''}>${esc(p.full_name)}</label>`).join('')}</div></div>
+    <label class="field full"><span>Ordine del giorno, un punto per riga</span><textarea name="agenda">${esc(points.length ? points.map((p) => p.title).join('\n') : mt.agenda || '')}</textarea></label>
+    ${isNew ? '' : `<label class="field full"><span>Verbale</span><textarea name="minutes" style="min-height:160px">${esc(mt.minutes || '')}</textarea></label>`}
+    </form><p class="tiny muted" style="margin-top:8px">Al salvataggio gli invitati ricevono una notifica nell'app e la riunione compare nel loro calendario collegato.</p>`,
+    foot: `${delBtn(!isNew)}<button class="btn" data-close>Annulla</button><button class="btn primary" id="s">${isNew ? 'Crea e invita' : 'Salva'}</button>`,
     onMount: (el, close) => {
-      $('#s', el).onclick = async () => { const f = formData($('#f', el)); if (!f.title || !f.held_on) return toast('Titolo e data sono obbligatori', true); try { if (isNew) { const r = await q(sb.from('meetings').insert({ ...f, created_by: S.me.id }).select('id')); close(); location.hash = `#/riunioni/${r[0].id}`; } else { await q(sb.from('meetings').update(f).eq('id', mt.id)); close(); rerender(); } } catch (e) { fail(e); } };
+      $('#all', el).onchange = (e) => { $('#who', el).style.display = e.target.checked ? 'none' : ''; };
+      $('#s', el).onclick = async () => {
+        const f = formData($('#f', el)); if (!f.title || !f.held_on) return toast('Titolo e data sono obbligatori', true);
+        const rec = { title: f.title, held_on: f.held_on, video_url: f.video_url, location: f.location, agenda: f.agenda,
+          starts_at: f.t0 ? new Date(`${f.held_on}T${f.t0}`).toISOString() : null, ends_at: f.t1 ? new Date(`${f.held_on}T${f.t1}`).toISOString() : null,
+          invitees: $('#all', el).checked ? [] : (f.invitees || []) };
+        if (!isNew) rec.minutes = f.minutes;
+        const lines = (f.agenda || '').split('\n').map((x) => x.replace(/^\s*\d+[.)]\s*/, '').trim()).filter(Boolean);
+        try {
+          let id = mt.id;
+          if (isNew) id = (await q(sb.from('meetings').insert({ ...rec, created_by: S.me.id }).select('id')))[0].id; else await q(sb.from('meetings').update(rec).eq('id', mt.id));
+          const have = points.map((p) => p.title);
+          const toAdd = lines.filter((l) => !have.includes(l));
+          if (toAdd.length) await q(sb.from('meeting_points').insert(toAdd.map((t) => ({ meeting_id: id, title: t, sort: lines.indexOf(t) }))));
+          close(); toast(isNew ? 'Riunione creata, invitati avvisati' : 'Salvato'); if (isNew) location.hash = `#/riunioni/${id}`; else rerender();
+        } catch (e) { fail(e); }
+      };
       armDelete(el, async () => { try { await q(sb.from('meetings').delete().eq('id', mt.id)); close(); location.hash = '#/riunioni'; } catch (e) { fail(e); } });
     } });
+}
+
+async function liveMeeting(view, id) {
+  const mt = (await q(sb.from('meetings').select('*').eq('id', id)))[0]; if (!mt) { location.hash = '#/riunioni'; return; }
+  let points = await q(sb.from('meeting_points').select('*').eq('meeting_id', id).order('sort'));
+  let acts = await q(sb.from('action_items').select('*').eq('meeting_id', id));
+  const can = isRU(), inv = inviteesOf(mt);
+  let present = new Set(mt.present || []);
+  setTitle(`Verbale in diretta · ${mt.title}`, `${esc(mtWhen(mt))}${can ? ' · le note si salvano da sole' : ' · sola lettura, si aggiorna da solo'}`);
+  const ppl = S.people.filter((p) => p.active && p.approved);
+  const draw = () => {
+    view.innerHTML = `<div class="stack">
+      <div class="row"><a class="btn small" href="#/riunioni/${id}">← Scheda riunione</a>${mt.video_url && /^https?:\/\//.test(mt.video_url) ? `<a class="btn small" href="${esc(mt.video_url)}" target="_blank" rel="noopener">Apri la videochiamata</a>` : ''}<span class="spacer"></span><span class="tiny muted" id="saved"></span>${can ? '<button class="btn primary" id="close">Chiudi e genera il verbale</button>' : ''}</div>
+      <div class="card"><h2>Presenti</h2><div class="checks">${inv.map((p) => `<label><input type="checkbox" data-pres="${p.id}" ${present.has(p.id) ? 'checked' : ''} ${can ? '' : 'disabled'}>${esc(p.full_name)}</label>`).join('')}</div></div>
+      ${points.map((p, i) => `<div class="card" data-pt="${p.id}"><div class="row" style="margin-bottom:10px"><span class="badge gold">${i + 1}</span><input type="text" data-f="title" value="${esc(p.title)}" ${can ? '' : 'disabled'} style="font-weight:600;flex:1" aria-label="Titolo del punto"></div>
+        <div class="grid g2"><label class="field"><span>Discussione</span><textarea data-f="notes" ${can ? '' : 'disabled'} style="min-height:120px">${esc(p.notes || '')}</textarea></label><label class="field"><span>Decisioni</span><textarea data-f="decisions" ${can ? '' : 'disabled'} style="min-height:120px">${esc(p.decisions || '')}</textarea></label></div>
+        <div style="margin-top:12px"><div class="small muted" style="margin-bottom:6px">Azioni</div>${acts.filter((a) => a.text.startsWith(`[${i + 1}] `)).map((a) => `<div class="small">· ${esc(a.text.replace(/^\[\d+\] /, ''))} <span class="muted">→ ${esc(person(a.assignee)?.full_name || 'non assegnata')}${a.due_date ? ', entro ' + fmtDate(a.due_date) : ''}</span></div>`).join('')}
+        ${can ? `<form class="row" data-act="${i + 1}" style="margin-top:8px;flex-wrap:wrap"><input type="text" name="text" placeholder="Nuova azione" style="flex:2;min-width:180px"><select name="assignee" style="flex:1;min-width:150px">${opt('', 'chi?')}${ppl.map((x) => opt(x.id, x.full_name)).join('')}</select><input type="date" name="due_date" style="width:auto"><button class="btn small">Aggiungi</button></form>` : ''}</div></div>`).join('')}
+      ${can ? '<button class="btn" id="addpt">+ Aggiungi un punto</button>' : ''}</div>`;
+    bind();
+  };
+  const timers = {};
+  const save = (pid, field, value) => {
+    clearTimeout(timers[pid + field]); $('#saved').textContent = 'Salvataggio…';
+    timers[pid + field] = setTimeout(async () => { try { await q(sb.from('meeting_points').update({ [field]: value, updated_at: new Date().toISOString(), updated_by: S.me.id }).eq('id', pid)); const pt = points.find((x) => x.id === pid); if (pt) pt[field] = value; $('#saved').textContent = 'Salvato alle ' + new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }); } catch (e) { fail(e); } }, 700);
+  };
+  function bind() {
+    $$('[data-pt]', view).forEach((card) => $$('[data-f]', card).forEach((inp) => inp.addEventListener('input', () => save(card.dataset.pt, inp.dataset.f, inp.value))));
+    $$('[data-pres]', view).forEach((c) => c.onchange = async () => { c.checked ? present.add(c.dataset.pres) : present.delete(c.dataset.pres); try { await q(sb.from('meetings').update({ present: [...present], status: 'in corso' }).eq('id', id)); } catch (e) { fail(e); } });
+    $$('form[data-act]', view).forEach((f) => f.onsubmit = async (e) => {
+      e.preventDefault(); const d = formData(f); if (!d.text) return;
+      try { const r = await q(sb.from('action_items').insert({ meeting_id: id, text: `[${f.dataset.act}] ${d.text}`, assignee: d.assignee, due_date: d.due_date }).select()); acts.push(r[0]); draw(); } catch (er) { fail(er); }
+    });
+    $('#addpt')?.addEventListener('click', async () => { try { const r = await q(sb.from('meeting_points').insert({ meeting_id: id, title: 'Varie ed eventuali', sort: points.length }).select()); points.push(r[0]); draw(); } catch (e) { fail(e); } });
+    $('#close')?.addEventListener('click', async (e) => {
+      const b = e.currentTarget; if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = 'Conferma: chiudi e genera'; return; }
+      const names = inv.filter((p) => present.has(p.id)).map((p) => p.full_name);
+      const txt = [`VERBALE · ${mt.title}`, `Data: ${mtWhen(mt)}`, mt.location || mt.video_url ? `Modalità: ${[mt.location, mt.video_url ? 'videochiamata' : ''].filter(Boolean).join(' e ')}` : '',
+        `Presenti (${names.length}): ${names.join(', ') || '-'}`, '', 'ORDINE DEL GIORNO', ...points.map((p, i) => `${i + 1}. ${p.title}`), '',
+        ...points.flatMap((p, i) => { const pa = acts.filter((a) => a.text.startsWith(`[${i + 1}] `)); return [`${i + 1}. ${p.title.toUpperCase()}`, p.notes ? `Discussione: ${p.notes}` : '', p.decisions ? `Decisioni: ${p.decisions}` : '', ...pa.map((a) => `Azione: ${a.text.replace(/^\[\d+\] /, '')} → ${person(a.assignee)?.full_name || 'da assegnare'}${a.due_date ? ', entro ' + fmtDate(a.due_date) : ''}`), '']; }),
+        `Verbale generato il ${new Date().toLocaleString('it-IT')} da ${S.me.full_name}.`].filter((x, i, arr) => x !== '' || arr[i - 1] !== '').join('\n');
+      try { await q(sb.from('meetings').update({ minutes: txt, status: 'conclusa', minutes_at: new Date().toISOString(), present: [...present] }).eq('id', id)); toast('Verbale generato e inviato agli invitati'); location.hash = `#/riunioni/${id}`; } catch (er) { fail(er); }
+    });
+  }
+  draw();
+  const rt = sb.channel('live-' + id)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'meeting_points', filter: `meeting_id=eq.${id}` }, (p) => {
+      if (p.eventType === 'INSERT' && !points.some((x) => x.id === p.new.id)) { points.push(p.new); points.sort((a, b) => a.sort - b.sort); draw(); return; }
+      if (p.eventType !== 'UPDATE') return;
+      const i = points.findIndex((x) => x.id === p.new.id); if (i < 0) return; points[i] = p.new;
+      const card = $(`[data-pt="${p.new.id}"]`, view); if (!card) return;
+      $$('[data-f]', card).forEach((inp) => { if (document.activeElement !== inp) inp.value = p.new[inp.dataset.f] || ''; });
+    })
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'action_items', filter: `meeting_id=eq.${id}` }, (p) => { if (!acts.some((a) => a.id === p.new.id)) { acts.push(p.new); draw(); } })
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'meetings', filter: `id=eq.${id}` }, (p) => { if (p.new.status === 'conclusa' && !can) location.hash = `#/riunioni/${id}`; present = new Set(p.new.present || []); $$('[data-pres]', view).forEach((c) => c.checked = present.has(c.dataset.pres)); })
+    .subscribe();
+  return () => sb.removeChannel(rt);
 }
 
 /* =============== ARCHIVE =============== */

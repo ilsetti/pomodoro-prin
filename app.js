@@ -35,9 +35,10 @@ export function currentMonth(now = new Date()) {
 export const daysTo = (d) => Math.ceil((new Date(d) - new Date(iso(new Date()) + 'T00:00:00')) / 86400000);
 
 /* ---------- state ---------- */
-export const S = { session: null, me: null, units: [], people: [], wps: [], tasks: [], deliverables: [], milestones: [], kpis: [], channels: [], members: [], prefs: {}, notifs: [], unreadChans: {}, onUnread: null };
+export const S = { session: null, me: null, units: [], people: [], everyone: [], wps: [], tasks: [], deliverables: [], milestones: [], kpis: [], channels: [], members: [], prefs: {}, notifs: [], unreadChans: {}, onUnread: null };
 export const unit = (id) => S.units.find((u) => u.id === id);
-export const person = (id) => S.people.find((p) => p.id === id);
+// S.people esclude gli accessi di prova; person() li trova, così i loro messaggi hanno un nome
+export const person = (id) => S.everyone.find((p) => p.id === id);
 export const isPI = () => S.me?.role === 'pi';
 export const isRU = () => ['pi', 'ru', 'sub_ru'].includes(S.me?.role);
 export function canManageUnit(u) {
@@ -122,7 +123,7 @@ export const ICON = {
 /* ---------- data ---------- */
 export async function q(p) { const { data, error } = await p; if (error) throw error; return data; }
 export async function loadCore() {
-  const [units, people, wps, tasks, deliverables, milestones, kpis, channels] = await Promise.all([
+  const [units, everyone, wps, tasks, deliverables, milestones, kpis, channels] = await Promise.all([
     q(sb.from('units').select('*').order('sort')),
     q(sb.from('people').select('*').order('full_name')),
     q(sb.from('wps').select('*').order('sort')),
@@ -132,8 +133,9 @@ export async function loadCore() {
     q(sb.from('kpis').select('*').order('sort')),
     q(sb.from('channels').select('*').order('sort')),
   ]);
-  Object.assign(S, { units, people, wps, tasks, deliverables, milestones, kpis, channels });
-  S.me = people.find((p) => p.user_id === S.session.user.id && p.approved && p.active) || null;
+  const people = everyone.filter((p) => !p.guest);
+  Object.assign(S, { units, people, everyone, wps, tasks, deliverables, milestones, kpis, channels });
+  S.me = everyone.find((p) => p.user_id === S.session.user.id && p.approved && p.active) || null;
 }
 export async function loadNotifs() {
   if (!S.me) return;

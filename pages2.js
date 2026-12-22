@@ -1,5 +1,5 @@
 import { sb, S, $, $$, esc, eur, eur2, pct, fmtDate, fmtDT, clamp, iso, toast, fail, q, modal, formData, opt, taskChecks,
-  unit, person, isPI, isRU, canManageUnit, canViewUnitAdmin, mainUnits, roleLabel, unitTag, avatar, statusBadge, setTitle, loadCore, rerender, computeUnread, renderChrome } from './app.js';
+  unit, person, isPI, isRU, canManageUnit, canViewUnitAdmin, mainUnits, roleLabel, unitTag, avatar, statusBadge, setTitle, loadCore, rerender } from './app.js';
 
 const HIRE_STATUS = ['previsto', 'bando', 'in servizio', 'concluso'];
 const delBtn = (can) => (can ? '<button class="btn danger" data-del>Elimina</button><span class="spacer"></span>' : '');
@@ -450,74 +450,4 @@ export async function archivePage(view) {
         await q(sb.from('documents').insert({ ...f, created_by: S.me.id })); close(); toast('Caricato'); rerender();
       } catch (e) { fail(e); $('#s', el).disabled = false; }
     } }));
-}
-
-/* =============== CHAT =============== */
-export async function chatPage(view, args) {
-  const chId = args[0] || 'generale';
-  const ch = S.channels.find((c) => c.id === chId) || S.channels[0];
-  setTitle('Chat', `#${esc(ch.name)}${ch.task_id ? ' · resp. ' + esc(unit(S.tasks.find((t) => t.id === ch.task_id)?.resp_unit)?.name || '-') : ''}`);
-  const groups = [['Consorzio', S.channels.filter((c) => ['general', 'social'].includes(c.kind))], ['Task', S.channels.filter((c) => c.kind === 'task')]];
-  view.innerHTML = `<div class="chat" id="chat"><div class="chans">${groups.map(([g, cs]) => `<div class="grp">${g}</div>${cs.map((c) => `<a href="#/chat/${c.id}" title="${esc(c.name)}" class="${c.id === ch.id ? 'on' : ''} ${S.unreadChans[c.id] ? 'unread' : ''}"><span class="cn"># ${esc(c.name)}</span>${S.unreadChans[c.id] && c.id !== ch.id ? `<span class="count">${S.unreadChans[c.id]}</span>` : ''}</a>`).join('')}`).join('')}</div>
-    <div class="pane"><div class="pane-head row"><button class="btn small" id="show-chans" style="display:none">Canali</button><b># ${esc(ch.name)}</b><span class="tiny muted">Scrivi @ per menzionare una persona, @${esc(S.me.unit_id)} per un'unità, @tutti per tutti</span></div>
-      <div class="msgs" id="msgs"><div class="empty">Caricamento…</div></div>
-      <form class="composer" id="cf"><div class="row" style="flex-wrap:nowrap;align-items:flex-end"><textarea id="ct" placeholder="Scrivi in #${esc(ch.name)}…" aria-label="Messaggio" rows="1"></textarea><button class="btn primary" type="submit">Invia</button></div></form></div></div>`;
-  if (matchMedia('(max-width:760px)').matches) { $('#show-chans').style.display = ''; $('#show-chans').onclick = () => $('#chat').classList.add('show-chans'); }
-  let msgs = await q(sb.from('messages').select('*').eq('channel_id', ch.id).order('created_at', { ascending: true }).limit(500));
-  const box = $('#msgs');
-  const nameRe = S.people.map((p) => p.full_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).sort((a, b) => b.length - a.length).join('|');
-  const unitRe = S.units.map((u) => u.id.replace(/-/g, '\\-')).join('|');
-  const fmt = (body) => esc(body).replace(new RegExp(`@(${nameRe}|${unitRe}|tutti)`, 'g'), '<span class="mention">@$1</span>').replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
-  const draw = () => {
-    if (!msgs.length) { box.innerHTML = `<div class="empty">Nessun messaggio in #${esc(ch.name)}. Scrivi il primo.</div>`; return; }
-    let last = '';
-    box.innerHTML = msgs.map((m) => { const a = person(m.author); const day = new Date(m.created_at).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' }); const sep = day !== last ? `<div class="tiny faint" style="text-align:center">${day}</div>` : ''; last = day;
-      return `${sep}<div class="msg ${(m.mentions || []).includes(S.me.id) ? 'me-mentioned' : ''}">${avatar(a)}<div class="b"><div class="meta"><b>${esc(a?.full_name || '?')}</b>${new Date(m.created_at).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}${m.author === S.me.id || isPI() ? ` <button class="btn ghost small" data-rm="${m.id}" style="min-height:22px;padding:0 6px" aria-label="Elimina messaggio">✕</button>` : ''}</div><div class="txt">${fmt(m.body)}</div></div></div>`; }).join('');
-    box.scrollTop = box.scrollHeight;
-    $$('[data-rm]', box).forEach((b) => b.onclick = async () => { if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = 'Elimina?'; return; } try { await q(sb.from('messages').delete().eq('id', b.dataset.rm)); msgs = msgs.filter((x) => x.id !== b.dataset.rm); draw(); } catch (e) { fail(e); } });
-  };
-  draw();
-  const markRead = async () => { await sb.from('channel_reads').upsert({ person_id: S.me.id, channel_id: ch.id, last_read: new Date().toISOString() }); delete S.unreadChans[ch.id]; renderChrome(); };
-  markRead();
-
-  // mention autocomplete
-  const ta = $('#ct'); let pop = null, sel = 0, items = [];
-  const close = () => { pop?.remove(); pop = null; };
-  ta.addEventListener('input', () => {
-    ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 200) + 'px';
-    const m = ta.value.slice(0, ta.selectionStart).match(/@([\p{L} .'-]{0,30})$/u);
-    if (!m) return close();
-    const term = m[1].toLowerCase();
-    items = [...S.people.filter((p) => p.active).map((p) => ({ label: p.full_name, sub: unit(p.unit_id)?.name, p })), ...S.units.map((u) => ({ label: u.id, sub: 'tutta l’unità' })), { label: 'tutti', sub: 'tutto il consorzio' }]
-      .filter((x) => x.label.toLowerCase().includes(term)).slice(0, 8);
-    if (!items.length) return close();
-    sel = 0; close(); pop = document.createElement('div'); pop.className = 'mention-pop';
-    pop.innerHTML = items.map((x, i) => `<button type="button" data-i="${i}" class="${i === 0 ? 'on' : ''}">${x.p ? avatar(x.p, 22) : ''}<span>${esc(x.label)}</span><span class="tiny muted">${esc(x.sub || '')}</span></button>`).join('');
-    $('#cf').appendChild(pop);
-    $$('button', pop).forEach((b) => b.onmousedown = (e) => { e.preventDefault(); pick(+b.dataset.i); });
-  });
-  const pick = (i) => { const x = items[i]; const before = ta.value.slice(0, ta.selectionStart).replace(/@([\p{L} .'-]{0,30})$/u, `@${x.label} `); ta.value = before + ta.value.slice(ta.selectionStart); ta.focus(); ta.selectionStart = ta.selectionEnd = before.length; close(); };
-  ta.addEventListener('keydown', (e) => {
-    if (pop) {
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length; $$('button', pop).forEach((b, i) => b.classList.toggle('on', i === sel)); return; }
-      if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); pick(sel); return; }
-      if (e.key === 'Escape') { close(); return; }
-    }
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#cf').requestSubmit(); }
-  });
-  $('#cf').onsubmit = async (e) => {
-    e.preventDefault(); const body = ta.value.trim(); if (!body) return;
-    const mentions = new Set();
-    S.people.forEach((p) => { if (body.includes('@' + p.full_name)) mentions.add(p.id); });
-    S.units.forEach((u) => { if (new RegExp(`@${u.id.replace(/-/g, '\\-')}(?![\\w-])`).test(body)) S.people.filter((p) => p.unit_id === u.id).forEach((p) => mentions.add(p.id)); });
-    if (/@tutti\b/.test(body)) S.people.forEach((p) => mentions.add(p.id));
-    mentions.delete(S.me.id);
-    ta.value = ''; ta.style.height = 'auto';
-    try { const r = await q(sb.from('messages').insert({ channel_id: ch.id, author: S.me.id, body, mentions: [...mentions] }).select()); if (!msgs.some((x) => x.id === r[0].id)) { msgs.push(r[0]); draw(); } } catch (er) { fail(er); ta.value = body; }
-  };
-  const rt = sb.channel('chat-' + ch.id).on('postgres_changes', { event: '*', schema: 'public', table: 'messages', filter: `channel_id=eq.${ch.id}` }, (p) => {
-    if (p.eventType === 'INSERT' && !msgs.some((x) => x.id === p.new.id)) { msgs.push(p.new); draw(); markRead(); }
-    if (p.eventType === 'DELETE') { msgs = msgs.filter((x) => x.id !== p.old.id); draw(); }
-  }).subscribe();
-  return () => sb.removeChannel(rt);
 }

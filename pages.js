@@ -2,7 +2,9 @@ import { sb, S, $, $$, esc, eur, pct, fmtDate, fmtDT, clamp, iso, toast, fail, q
   mStart, mEnd, currentMonth, daysTo, unit, person, isPI, isRU, canManageUnit, canViewUnitAdmin, isWpLeader, canEditTask, canEditDeliv,
   mainUnits, roleLabel, unitTag, avatar, delivScore, delivStart, expectedDeliv, statusBadge, setTitle, loadCore, rerender, signOut, ICON } from './app.js';
 import { CONFIG } from './config.js';
-import { peoplePage, budgetPage, missionsPage, papyriPage, meetingsPage, archivePage, chatPage } from './pages2.js';
+import { peoplePage, budgetPage, missionsPage, papyriPage, meetingsPage, archivePage } from './pages2.js';
+import { chatPage } from './chat.js';
+import { workshopsPage } from './workshops.js';
 
 const TASK_STATUS = ['non iniziato', 'in corso', 'completato', 'in ritardo', 'sospeso'];
 const DELIV_STATUS = ['da fare', 'in corso', 'consegnato', 'validato'];
@@ -350,5 +352,5 @@ async function profilePage(view) {
 
 export const pages = {
   '': dashboard, piano: plan, prodotti: productsPage, kpi: kpiPage, relazione: reportPage, profilo: profilePage,
-  personale: peoplePage, budget: budgetPage, missioni: missionsPage, papiri: papyriPage, riunioni: meetingsPage, archivio: archivePage, chat: chatPage,
+  personale: peoplePage, budget: budgetPage, missioni: missionsPage, papiri: papyriPage, riunioni: meetingsPage, archivio: archivePage, chat: chatPage, workshops: workshopsPage,
 };

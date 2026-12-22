@@ -34,7 +34,7 @@ export function currentMonth(now = new Date()) {
 export const daysTo = (d) => Math.ceil((new Date(d) - new Date(iso(new Date()) + 'T00:00:00')) / 86400000);
 
 /* ---------- state ---------- */
-export const S = { session: null, me: null, units: [], people: [], wps: [], tasks: [], deliverables: [], milestones: [], kpis: [], channels: [], notifs: [], unreadChans: {} };
+export const S = { session: null, me: null, units: [], people: [], wps: [], tasks: [], deliverables: [], milestones: [], kpis: [], channels: [], members: [], prefs: {}, notifs: [], unreadChans: {}, onUnread: null };
 export const unit = (id) => S.units.find((u) => u.id === id);
 export const person = (id) => S.people.find((p) => p.id === id);
 export const isPI = () => S.me?.role === 'pi';
@@ -63,7 +63,7 @@ export function delivScore(d) { return d.status === 'validato' ? 1 : d.status ==
 export function delivStart(d) { const ts = S.tasks.filter((t) => (d.task_ids || []).includes(t.id)); return ts.length ? Math.min(...ts.map((t) => t.start_m)) : 1; }
 export function expectedDeliv(d, m = currentMonth()) { const s = delivStart(d); return clamp((m - s + 1) / (d.due_m - s + 1), 0, 1); }
 export function statusBadge(s) {
-  const map = { 'non iniziato': '', 'in corso': 'info', completato: 'ok', 'in ritardo': 'bad', sospeso: 'warn', 'da fare': '', consegnato: 'info', validato: 'ok', 'da raggiungere': '', raggiunta: 'ok', previsto: '', bando: 'info', 'in servizio': 'ok', concluso: 'gold', pianificata: '', svolta: 'ok', rimborsata: 'gold', programmata: 'gold', conclusa: 'ok' };
+  const map = { 'non iniziato': '', 'in corso': 'info', completato: 'ok', 'in ritardo': 'bad', sospeso: 'warn', 'da fare': '', consegnato: 'info', validato: 'ok', 'da raggiungere': '', raggiunta: 'ok', previsto: '', bando: 'info', 'in servizio': 'ok', concluso: 'gold', pianificata: '', svolta: 'ok', rimborsata: 'gold', programmata: 'gold', conclusa: 'ok', 'in preparazione': 'gold', confermato: 'ok', invitato: 'info', 'da invitare': '', rifiutato: 'bad', 'da contattare': '', contattato: 'info', prenotato: 'ok', scartato: 'bad', preventivo: '', ordinato: 'info', fatturato: 'warn', pagato: 'ok', annullato: 'bad' };
   return `<span class="badge ${map[s] ?? ''}">${esc(s)}</span>`;
 }
 
@@ -98,6 +98,7 @@ export const unitChecks = (name, selected = [], list = mainUnits()) => `<div cla
 export const taskChecks = (name, selected = []) => `<div class="checks">${S.tasks.map((t) => `<label><input type="checkbox" data-multi name="${name}" value="${t.id}" ${selected.includes(t.id) ? 'checked' : ''}>${t.id}</label>`).join('')}</div>`;
 
 export const ICON = {
+  event: '<svg viewBox="0 0 24 24"><path d="M4 5h16v10H4zM12 15v3M8 21l4-3 4 3M8 11l2.5-2.500 2 2L16 8"/></svg>',
   home: '<svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>',
   plan: '<svg viewBox="0 0 24 24"><path d="M4 6h10M4 12h16M4 18h7"/><circle cx="17" cy="6" r="2"/><circle cx="14" cy="18" r="2"/></svg>',
   book: '<svg viewBox="0 0 24 24"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/></svg>',
@@ -139,13 +140,19 @@ export async function loadNotifs() {
   await computeUnread();
   renderChrome();
 }
+export async function loadChannels() {
+  const [channels, members, reads] = await Promise.all([q(sb.from('channels').select('*').order('sort').order('name')), q(sb.from('channel_members').select('channel_id,person_id')), q(sb.from('channel_reads').select('*'))]);
+  Object.assign(S, { channels, members, prefs: Object.fromEntries(reads.map((x) => [x.channel_id, x])) });
+}
 export async function computeUnread() {
-  const reads = await q(sb.from('channel_reads').select('*'));
+  await loadChannels();
+  const reads = Object.values(S.prefs);
   const since = new Date(Date.now() - 30 * 86400000).toISOString();
   const msgs = await q(sb.from('messages').select('channel_id,created_at,author').gte('created_at', since).neq('author', S.me.id));
   const map = {};
   for (const m of msgs) {
     const r = reads.find((x) => x.channel_id === m.channel_id);
+    if (r?.muted) continue;
     if (!r || new Date(m.created_at) > new Date(r.last_read)) map[m.channel_id] = (map[m.channel_id] || 0) + 1;
   }
   S.unreadChans = map;
@@ -156,7 +163,7 @@ const NAV = [
   ['', 'Dashboard', 'home'], ['piano', 'Work plan', 'plan'], ['prodotti', 'Prodotti', 'book'], ['kpi', 'KPI', 'target'],
   ['sep', 'Gestione'], ['personale', 'Personale', 'people'], ['budget', 'Budget', 'euro'], ['missioni', 'Missioni', 'plane'],
   ['papiri', 'Registro papiri', 'scroll'], ['riunioni', 'Riunioni', 'meet'], ['archivio', 'Archivio', 'folder'], ['relazione', 'Relazione', 'doc'],
-  ['sep', 'Consorzio'], ['chat', 'Chat', 'chat'],
+  ['sep', 'Consorzio'], ['workshops', 'Workshops', 'event'], ['chat', 'Chat', 'chat'],
 ];
 function route() { const h = location.hash.replace(/^#\/?/, ''); const [name, ...rest] = h.split('/'); return { name: name || '', args: rest }; }
 
@@ -167,6 +174,7 @@ export function renderChrome() {
   nav.innerHTML = NAV.map(([k, label, ic]) => k === 'sep' ? `<div class="sep">${label}</div>` :
     `<a href="#/${k}" class="${r.name === k ? 'on' : ''}">${ICON[ic]}${label}${k === 'chat' && unreadTotal ? `<span class="count">${unreadTotal}</span>` : ''}</a>`).join('');
   const unreadN = S.notifs.filter((n) => !n.read).length;
+  S.onUnread?.();
   const b = $('#bell'); if (b) b.innerHTML = ICON.bell + (unreadN ? '<span class="dot"></span>' : '');
 }
 
@@ -259,9 +267,11 @@ async function boot(session) {
   if (!S.me) { await sb.auth.signOut(); return loginView('Il tuo account non è collegato a una persona del consorzio.'); }
   shell(); await render(); loadNotifs();
   sb.channel('me-notifs').on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `person_id=eq.${S.me.id}` }, (p) => { S.notifs.unshift(p.new); renderChrome(); toast(p.new.title); })
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (p) => {
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, async (p) => {
       if (p.new.author === S.me.id) return;
       if (route().name === 'chat' && (route().args[0] || 'generale') === p.new.channel_id) return;
+      if (!S.channels.some((c) => c.id === p.new.channel_id)) await loadChannels().catch(() => {});
+      if (S.prefs[p.new.channel_id]?.muted) return;
       S.unreadChans[p.new.channel_id] = (S.unreadChans[p.new.channel_id] || 0) + 1; renderChrome();
     }).subscribe();
 }

@@ -1,6 +1,6 @@
 # POMODORO · app di gestione del PRIN 2026 HYBRID
 
-Web app del consorzio POMODORO (Prot. 2026HS3N55): work plan, prodotti, KPI, personale, budget, missioni, registro dei papiri, riunioni, archivio, relazione e chat.
+Web app del consorzio POMODORO (Prot. 2026HS3N55): work plan, prodotti, KPI, personale, budget, missioni, registro dei papiri, riunioni, workshops, archivio, relazione e chat (canali pubblici e privati, messaggi diretti, thread, ricerca).
 
 - **Interfaccia:** pagina statica (HTML, CSS, JavaScript senza build) pubblicata con GitHub Pages.
 - **Dati, accessi, file:** Supabase (progetto `pomodoro-prin`, regione eu-central-1). Le regole di accesso sono nel database (RLS): la chiave in `config.js` è pubblica per progetto e non dà accesso ai dati.

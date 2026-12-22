@@ -1,6 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { CONFIG } from './config.js';
 import { pages } from './pages.js';
+import { initPush, disablePush } from './push.js';
 
 export const sb = createClient(CONFIG.url, CONFIG.key, { auth: { persistSession: true, autoRefreshToken: true } });
 
@@ -265,7 +266,7 @@ async function boot(session) {
   if (!session) return loginView();
   try { await loadCore(); } catch (e) { fail(e); return loginView(); }
   if (!S.me) { await sb.auth.signOut(); return loginView('Il tuo account non è collegato a una persona del consorzio.'); }
-  shell(); await render(); loadNotifs();
+  shell(); await render(); loadNotifs(); initPush();
   sb.channel('me-notifs').on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `person_id=eq.${S.me.id}` }, (p) => { S.notifs.unshift(p.new); renderChrome(); toast(p.new.title); })
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, async (p) => {
       if (p.new.author === S.me.id) return;
@@ -275,7 +276,7 @@ async function boot(session) {
       S.unreadChans[p.new.channel_id] = (S.unreadChans[p.new.channel_id] || 0) + 1; renderChrome();
     }).subscribe();
 }
-export async function signOut() { await sb.auth.signOut(); location.hash = ''; location.reload(); }
+export async function signOut() { await disablePush().catch(() => {}); await sb.auth.signOut(); location.hash = ''; location.reload(); }
 
 window.addEventListener('hashchange', render);
 // Le chiamate a Supabase non vanno attese dentro onAuthStateChange: si rinviano con setTimeout.

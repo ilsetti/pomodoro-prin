@@ -4,6 +4,7 @@ import { sb, S, $, $$, esc, eur, pct, fmtDate, fmtDT, clamp, iso, toast, fail, q
 import { CONFIG } from './config.js';
 import { peoplePage, budgetPage, missionsPage, papyriPage, meetingsPage, archivePage } from './pages2.js';
 import { chatPage } from './chat.js';
+import { pushState, enablePush, disablePush } from './push.js';
 import { workshopsPage } from './workshops.js';
 
 const TASK_STATUS = ['non iniziato', 'in corso', 'completato', 'in ritardo', 'sospeso'];
@@ -44,6 +45,8 @@ async function dashboard(view) {
   if (m > 0 && expFrac - delivFrac > 0.2) issues.push('i deliverable sono indietro rispetto ai tempi');
   if (m > 0 && budVisible && opPlanned && spentFrac - timeFrac > 0.2) issues.push('la spesa corre più veloce del tempo trascorso');
 
+  let asked = null; try { asked = localStorage.getItem('push-asked'); } catch {}
+  const pushAsk = !asked && await pushState().catch(() => 'no') === 'off';
   const up = [];
   dels.filter((d) => d.status !== 'validato').forEach((d) => up.push({ date: mEnd(d.due_m), label: `${d.id} · ${d.title}`, tag: 'Deliverable' }));
   S.milestones.forEach((x) => up.push({ date: mEnd(x.due_m), label: `${x.id} · ${x.title}`, tag: 'Milestone' }));
@@ -61,6 +64,7 @@ async function dashboard(view) {
 
   view.innerHTML = `<div class="stack">
     ${sel ? `<div class="row"><span class="spacer"></span>${sel}</div>` : ''}
+    ${pushAsk ? `<div class="card row" style="padding:14px 20px"><span style="flex:1;min-width:200px"><b>Vuoi le notifiche anche ad app chiusa?</b> <span class="small muted">Messaggi, menzioni e riunioni.</span></span><button class="btn small primary" id="pon">Attiva</button><button class="btn small ghost" id="pno">Non ora</button></div>` : ''}
     ${nextMt ? `<div class="card row" style="padding:14px 20px"><span class="badge gold">Prossima riunione</span><a href="#/riunioni/${nextMt.id}" style="flex:1;min-width:0;color:var(--text)"><b>${esc(nextMt.title)}</b> <span class="small muted">· ${fmtDate(nextMt.held_on)}${nextMt.starts_at ? ', ' + new Date(nextMt.starts_at).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : ''}</span></a>${nextMt.video_url && /^https?:\/\//.test(nextMt.video_url) ? `<a class="btn small primary" href="${esc(nextMt.video_url)}" target="_blank" rel="noopener">Entra nella videochiamata</a>` : ''}</div>` : ''}
     ${issues.length ? `<div class="alert"><div><b>Da guardare:</b> ${issues.map(esc).join('; ')}.</div></div>` : ''}
     <div class="grid g3">
@@ -75,6 +79,9 @@ async function dashboard(view) {
         ${active.length ? `<div class="list">${active.map((t) => `<div class="li" data-task="${t.id}" style="cursor:pointer"><span class="badge" style="min-width:44px;justify-content:center">${t.id}</span><div style="flex:1;min-width:0"><div class="small" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(t.title)}</div><div class="bar" style="margin-top:6px;height:6px"><i style="width:${t.progress}%"></i></div></div>${statusBadge(t.status)}</div>`).join('')}</div>` : '<div class="empty">Nessun task attivo</div>'}</div>
     </div>
   </div>`;
+  const seen = () => { try { localStorage.setItem('push-asked', '1'); } catch {} };
+  $('#pno')?.addEventListener('click', () => { seen(); rerender(); });
+  $('#pon')?.addEventListener('click', async () => { try { await enablePush(); toast('Notifiche attivate'); } catch (e) { fail(e); } seen(); rerender(); });
   $('#scope')?.addEventListener('change', (e) => { sessionStorage.setItem('dash-scope', e.target.value); rerender(); });
   $$('[data-task]', view).forEach((el) => el.onclick = () => taskModal(S.tasks.find((t) => t.id === el.dataset.task)));
 }
@@ -327,7 +334,15 @@ async function reportPage(view) {
 }
 
 /* =============== PROFILE =============== */
+const PUSH_TXT = {
+  on: 'Attive su questo dispositivo. Ti avvisano quando qualcuno ti scrive in privato, ti menziona o risponde a una tua conversazione, e per riunioni, azioni assegnate e approvazioni, anche ad app chiusa.',
+  off: 'Ricevi gli avvisi anche quando l’app è chiusa: messaggi diretti, menzioni, risposte, riunioni e azioni assegnate. Vanno attivate su ogni dispositivo che usi.',
+  denied: 'Le notifiche sono bloccate per questo sito. Riattivale dalle impostazioni del browser o del sistema, poi ricarica la pagina.',
+  install: 'Su iPhone e iPad prima aggiungi l’app alla schermata Home (Condividi, poi «Aggiungi alla schermata Home»), aprila da lì e torna in questa pagina.',
+  no: 'Questo browser non supporta le notifiche di sistema.',
+};
 async function profilePage(view) {
+  const ps = await pushState().catch(() => 'no');
   setTitle('Profilo', `${esc(roleLabel[S.me.role])} · ${esc(unit(S.me.unit_id)?.institution)}`);
   let tok = (await q(sb.from('feed_tokens').select('token').eq('person_id', S.me.id)))[0]?.token;
   const icsUrl = tok ? `${CONFIG.functions}/ical?token=${tok}` : '';
@@ -341,7 +356,10 @@ async function profilePage(view) {
       <hr style="border:none;border-top:1px solid var(--line);margin:20px 0"><button class="btn" id="logout">${ICON.out} Esci</button></div>
     <div class="card"><h2>Calendario delle scadenze</h2><p class="small muted">Aggiungi questo indirizzo al tuo calendario (Google, Outlook, Apple) come calendario in abbonamento: contiene deliverable, milestone, inizio e fine dei task, riunioni e i tuoi compiti. Il link è personale.</p>
       ${tok ? `<div class="row" style="margin-top:12px;flex-wrap:nowrap"><input type="text" readonly value="${esc(icsUrl)}" id="ics"><button class="btn" id="copy">Copia</button></div><div class="row" style="margin-top:10px"><a class="btn small" href="${esc(icsUrl.replace(/^https:/, 'webcal:'))}">Apri nel calendario</a><button class="btn small ghost" id="regen">Rigenera link</button></div>` : '<button class="btn primary" id="mk" style="margin-top:12px">Crea il mio link</button>'}</div>
+    <div class="card"><h2>Notifiche di sistema</h2><p class="small muted">${PUSH_TXT[ps]}</p><div class="row" style="margin-top:12px">${ps === 'off' ? '<button class="btn primary" id="pon">Attiva su questo dispositivo</button>' : ps === 'on' ? '<button class="btn" id="ptest">Manda una prova</button><button class="btn ghost" id="poff">Disattiva qui</button>' : ''}</div></div>
   </div>`;
+  const act = (id, fn) => $(id)?.addEventListener('click', async (e) => { e.currentTarget.disabled = true; try { await fn(); } catch (er) { fail(er); } rerender(); });
+  act('#pon', async () => { await enablePush(); toast('Notifiche attivate'); }); act('#poff', disablePush); act('#ptest', async () => { await q(sb.rpc('test_push')); toast('Prova inviata: arriva tra qualche secondo'); });
   $('#mf').onsubmit = async (e) => { e.preventDefault(); const f = formData(e.target); try { await q(sb.from('people').update(f).eq('id', S.me.id)); await loadCore(); toast('Salvato'); } catch (er) { fail(er); } };
   $('#pw').onsubmit = async (e) => { e.preventDefault(); const { error } = await sb.auth.updateUser({ password: formData(e.target).password }); error ? fail(error) : toast('Password aggiornata'); e.target.reset(); };
   $('#logout').onclick = signOut;

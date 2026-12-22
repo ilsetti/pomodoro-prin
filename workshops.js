@@ -10,6 +10,7 @@ const S_CAT = ['Sede', 'Hotel', 'Catering', 'Cena sociale', 'Audio e video', 'Tr
 const C_CAT = ['Sala', 'Catering', 'Cena sociale', 'Viaggi relatori', 'Alloggio relatori', 'Stampa e materiali', 'Audio e video', 'Comunicazione', 'Altro'], C_STATUS = ['preventivo', 'ordinato', 'fatturato', 'pagato'];
 const D_CAT = ['Locandina', 'Programma', 'Book of abstracts', 'Slide', 'Foto', 'Contratti e preventivi', 'Modulo di iscrizione', 'Altro'];
 const hm = (t) => (t || '').slice(0, 5), http = (u) => /^https?:\/\//.test(u || '');
+let RO = false; // sola lettura per gli accessi di prova
 const canEv = (ev) => isRU() || (ev.organizers || []).includes(S.me.id);
 export function taskDue(t, ev) { if (t.due_date) return t.due_date; if (t.offset_days == null || !ev?.starts_on) return null; const d = new Date((t.offset_days > 0 ? ev.ends_on || ev.starts_on : ev.starts_on) + 'T00:00:00'); d.setDate(d.getDate() + t.offset_days); return iso(d); }
 const evDates = (e) => e.starts_on ? fmtDate(e.starts_on) + (e.ends_on && e.ends_on !== e.starts_on ? ' - ' + fmtDate(e.ends_on) : '') : 'data da fissare';
@@ -17,6 +18,7 @@ const offTxt = (n) => n == null ? '' : n === 0 ? 'il giorno stesso' : n < 0 ? `$
 
 /* modulo generico: campi [nome, etichetta, tipo, extra] */
 function editForm({ title, table, row, fields, fixed = {}, can = true, note = '', before }) {
+  can = can && !RO;
   const inp = ([n, l, t, x]) => { const v = row[n]; const at = `name="${n}"`;
     const c = t === 'select' ? `<select ${at}>${x.map((o) => Array.isArray(o) ? opt(o[0], o[1], String(o[0]) === String(v ?? '')) : opt(o, o, o === v)).join('')}</select>` : t === 'area' ? `<textarea ${at}>${esc(v || '')}</textarea>`
       : t === 'money' ? `<input type="number" ${at} step="0.01" min="0" value="${v ?? 0}">` : `<input type="${t || 'text'}" ${at} value="${esc(t === 'time' ? hm(v) : v ?? '')}" ${x?.req ? 'required' : ''} ${x?.ph ? `placeholder="${esc(x.ph)}"` : ''} ${x?.list ? `list="l-${n}"` : ''}>${x?.list ? `<datalist id="l-${n}">${x.list.map((o) => `<option value="${esc(o)}">`).join('')}</datalist>` : ''}`;
@@ -42,25 +44,27 @@ export async function workshopsPage(view, args) {
     return;
   }
   const ev = events.find((e) => e.id === args[0]); if (!ev) { location.hash = '#/workshops'; return; }
-  const can = canEv(ev), tab = TABS.some(([k]) => k === args[1]) ? args[1] : '', mine = tasks.filter((t) => t.event_id === ev.id);
+  const can = canEv(ev), see = can || !!S.me.guest, tab = TABS.some(([k]) => k === args[1]) ? args[1] : '', mine = tasks.filter((t) => t.event_id === ev.id);
   const get = (t, o) => q(o ? sb.from(t).select('*').eq('event_id', ev.id).order(o) : sb.from(t).select('*').eq('event_id', ev.id));
   setTitle(ev.title, `${evDates(ev)}${ev.city ? ' · ' + esc(ev.city) : ''}`);
   const priv = ['partecipanti', 'logistica', 'costi'];
   view.innerHTML = `<div class="row no-print" style="margin-bottom:10px"><a class="btn small" href="#/workshops">← Workshops</a><span class="spacer"></span><a class="btn small" href="#/chat/ev-${esc(ev.id)}">Chat dell'evento</a>${can ? '<button class="btn small" id="edit">Modifica evento</button>' : ''}</div>
-    <div class="tabs no-print">${TABS.filter(([k]) => can || !priv.includes(k)).map(([k, l]) => `<button class="${k === tab ? 'on' : ''}" data-t="${k}">${l}</button>`).join('')}</div><div id="tv"></div>`;
+    <div class="tabs no-print">${TABS.filter(([k]) => see || !priv.includes(k)).map(([k, l]) => `<button class="${k === tab ? 'on' : ''}" data-t="${k}">${l}</button>`).join('')}</div><div id="tv"></div>`;
   $$('.tabs button', view).forEach((b) => b.onclick = () => location.hash = `#/workshops/${ev.id}${b.dataset.t ? '/' + b.dataset.t : ''}`);
   $('#edit', view)?.addEventListener('click', () => eventForm(ev));
-  const tv = $('#tv', view); if (priv.includes(tab) && !can) { tv.innerHTML = '<div class="empty">Questa parte la vedono solo gli organizzatori.</div>'; return; }
+  RO = !can;
+  const tv = $('#tv', view); if (priv.includes(tab) && !see) { tv.innerHTML = '<div class="empty">Questa parte la vedono solo gli organizzatori.</div>'; return; }
   await ({ '': overview, attivita: tasksTab, programma: programTab, partecipanti: guestsTab, logistica: suppliersTab, costi: costsTab, documenti: docsTab }[tab])();
+  if (RO) $$('#add, #all', tv).forEach((b) => b.remove());
 
   async function overview() {
-    const [guests, costs, ses] = await Promise.all([can ? get('event_guests') : [], can ? get('event_costs') : [], get('event_sessions')]);
+    const [guests, costs, ses] = await Promise.all([see ? get('event_guests') : [], see ? get('event_costs') : [], get('event_sessions')]);
     const dn = mine.filter((t) => t.done).length, conf = guests.filter((g) => g.status === 'confermato'), pl = costs.reduce((a, c) => a + +c.planned, 0), ac = costs.reduce((a, c) => a + +c.actual, 0);
     const next = mine.filter((t) => !t.done).map((t) => ({ t, d: taskDue(t, ev) })).sort((a, b) => (a.d || '9') < (b.d || '9') ? -1 : (a.d || '9') > (b.d || '9') ? 1 : a.t.sort - b.t.sort).slice(0, 6);
     const st = (k, v, s) => `<div class="card stat"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
     const tk = S.tasks.find((t) => t.id === ev.task_id), out = tk && ev.starts_on && (new Date(ev.starts_on) < mStart(tk.start_m) || new Date(ev.starts_on) > mEnd(tk.end_m));
     tv.innerHTML = `<div class="stack">${!ev.starts_on ? `<div class="alert"><div><b>Manca la data.</b> Appena la fissi, tutte le scadenze delle attività si calcolano da sole.${tk ? ` Nella proposta il ${tk.id} va da M${tk.start_m} a M${tk.end_m}: dal ${fmtDate(iso(mStart(tk.start_m)))} al ${fmtDate(iso(mEnd(tk.end_m)))}.` : ''}</div></div>` : out ? `<div class="alert">La data è fuori dal periodo previsto per il ${tk.id} (M${tk.start_m}-M${tk.end_m}).</div>` : ''}
-      <div class="grid ${can ? 'g4' : 'g2'}">${st('Mancano', ev.starts_on ? (daysTo(ev.starts_on + 'T00:00:00') > 0 ? daysTo(ev.starts_on + 'T00:00:00') : '0') : '-', ev.starts_on ? 'giorni' : 'data da fissare')}${st('Attività', `${dn}/${mine.length}`, 'completate')}${can ? st('Confermati', conf.length, `su ${guests.length} in elenco${ev.capacity ? ` · ${ev.capacity} posti` : ''}`) + st('Costi', eur(ac), `effettivi · ${eur(pl)} previsti${ev.budget_total ? ` su ${eur(ev.budget_total)}` : ''}`) : ''}</div>
+      <div class="grid ${see ? 'g4' : 'g2'}">${st('Mancano', ev.starts_on ? (daysTo(ev.starts_on + 'T00:00:00') > 0 ? daysTo(ev.starts_on + 'T00:00:00') : '0') : '-', ev.starts_on ? 'giorni' : 'data da fissare')}${st('Attività', `${dn}/${mine.length}`, 'completate')}${see ? st('Confermati', conf.length, `su ${guests.length} in elenco${ev.capacity ? ` · ${ev.capacity} posti` : ''}`) + st('Costi', eur(ac), `effettivi · ${eur(pl)} previsti${ev.budget_total ? ` su ${eur(ev.budget_total)}` : ''}`) : ''}</div>
       <div class="grid g2"><div class="card"><div class="card-head"><h2>Prossime attività</h2><a class="small" href="#/workshops/${esc(ev.id)}/attivita">Vedi tutte</a></div><div class="list">${next.map(({ t, d }) => `<div class="li"><div style="flex:1"><div class="small">${esc(t.title)}</div><div class="tiny muted">${d ? 'entro ' + fmtDate(d) : offTxt(t.offset_days)}${t.assignee ? ' · ' + esc(person(t.assignee)?.full_name) : ''}</div></div>${d && d < iso(new Date()) ? '<span class="badge bad">in ritardo</span>' : ''}</div>`).join('') || '<div class="empty">Tutto fatto</div>'}</div></div>
       <div class="card"><h2>Informazioni</h2><dl class="kv"><dt>Ospita</dt><dd>${unitTag(ev.host_unit)}</dd><dt>Sede</dt><dd>${esc(ev.venue || 'da definire')}</dd>${ev.venue_notes ? `<dt>Indicazioni</dt><dd class="small">${esc(ev.venue_notes)}</dd>` : ''}<dt>Organizzano</dt><dd class="small">${(ev.organizers || []).map((o) => esc(person(o)?.full_name || '')).filter(Boolean).join(', ') || 'da definire'}</dd>${ev.task_id ? `<dt>Task</dt><dd>${esc(ev.task_id)}</dd>` : ''}${ev.abstract_deadline ? `<dt>Invio abstract</dt><dd>entro ${fmtDate(ev.abstract_deadline)}</dd>` : ''}${ev.registration_deadline ? `<dt>Iscrizioni</dt><dd>entro ${fmtDate(ev.registration_deadline)}</dd>` : ''}<dt>Programma</dt><dd>${ses.length ? ses.length + ' sessioni' : 'da comporre'}</dd></dl>
         ${ev.description ? `<p class="small" style="margin-top:14px">${esc(ev.description)}</p>` : ''}${ev.notes ? `<p class="small muted" style="margin-top:8px;white-space:pre-wrap">${esc(ev.notes)}</p>` : ''}<div class="row" style="margin-top:14px">${http(ev.video_url) ? `<a class="btn small primary" href="${esc(ev.video_url)}" target="_blank" rel="noopener">Entra nella videochiamata</a>` : ''}${http(ev.website) ? `<a class="btn small" href="${esc(ev.website)}" target="_blank" rel="noopener">Sito dell'evento</a>` : ''}</div></div></div></div>`;

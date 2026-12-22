@@ -40,6 +40,7 @@ export const unit = (id) => S.units.find((u) => u.id === id);
 // S.people esclude gli accessi di prova; person() li trova, così i loro messaggi hanno un nome
 export const person = (id) => S.everyone.find((p) => p.id === id);
 export const isPI = () => S.me?.role === 'pi';
+export const seesAll = () => isPI() || !!S.me?.guest; // gli accessi di prova vedono tutto, in sola lettura
 export const isRU = () => ['pi', 'ru', 'sub_ru'].includes(S.me?.role);
 export function canManageUnit(u) {
   if (!S.me || !u) return false;
@@ -48,7 +49,7 @@ export function canManageUnit(u) {
   if (S.me.unit_id === u) return true;
   return S.me.role === 'ru' && unit(u)?.parent_id === S.me.unit_id;
 }
-export function canViewUnitAdmin(u) { return isPI() || S.me?.unit_id === u || unit(u)?.parent_id === S.me?.unit_id; }
+export function canViewUnitAdmin(u) { return seesAll() || S.me?.unit_id === u || unit(u)?.parent_id === S.me?.unit_id; }
 export function isWpLeader(wp) { const w = S.wps.find((x) => x.id === wp); return isPI() || (w && S.me?.unit_id === w.leader_unit && ['ru', 'pi'].includes(S.me.role)); }
 export function canEditTask(t) { return canManageUnit(t.resp_unit) || isWpLeader(t.wp_id); }
 export function canEditDeliv(d) { return canManageUnit(d.resp_unit) || isWpLeader(d.wp_id); }

@@ -1,5 +1,5 @@
 import { sb, S, $, $$, esc, eur, eur2, pct, fmtDate, fmtDT, clamp, iso, toast, fail, q, modal, formData, opt, taskChecks,
-  unit, person, isPI, isRU, canManageUnit, canViewUnitAdmin, mainUnits, roleLabel, unitTag, avatar, statusBadge, setTitle, loadCore, rerender } from './app.js';
+  unit, person, isPI, seesAll, isRU, canManageUnit, canViewUnitAdmin, mainUnits, roleLabel, unitTag, avatar, statusBadge, setTitle, loadCore, rerender } from './app.js';
 
 const HIRE_STATUS = ['previsto', 'bando', 'in servizio', 'concluso'];
 const delBtn = (can) => (can ? '<button class="btn danger" data-del>Elimina</button><span class="spacer"></span>' : '');
@@ -106,11 +106,11 @@ export async function budgetPage(view, args) {
   const [ub, items, missions, log] = await Promise.all([q(sb.from('unit_budget').select('*')), q(sb.from('budget_items').select('*')), q(sb.from('missions').select('unit_id,cost')), q(sb.from('budget_log').select('*').order('changed_at', { ascending: false }).limit(300))]);
   const visible = S.units.filter((u) => ub.some((b) => b.unit_id === u.id));
   if (!visible.length) { view.innerHTML = '<div class="empty">Non hai accesso a nessun budget.</div>'; return; }
-  const sel = args[0] && visible.some((u) => u.id === args[0]) ? args[0] : (isPI() ? 'ALL' : visible[0].id);
+  const sel = args[0] && visible.some((u) => u.id === args[0]) ? args[0] : (seesAll() ? 'ALL' : visible[0].id);
   const misOf = (u) => missions.filter((x) => x.unit_id === u).reduce((a, x) => a + +x.cost, 0);
   const red = (v) => `<span style="color:var(--bad)">${v}</span>`;
   const cutMur = (b) => b.original_total ? 1 - (b.total_locked - b.a1_locked) / (b.original_total - b.a1_locked) : 0;
-  const tabs = `<div class="tabs">${isPI() ? `<button class="${sel === 'ALL' ? 'on' : ''}" data-u="ALL">Riepilogo</button>` : ''}${visible.map((u) => `<button class="${sel === u.id ? 'on' : ''}" data-u="${u.id}">${esc(u.name)}</button>`).join('')}</div>`;
+  const tabs = `<div class="tabs">${seesAll() ? `<button class="${sel === 'ALL' ? 'on' : ''}" data-u="ALL">Riepilogo</button>` : ''}${visible.map((u) => `<button class="${sel === u.id ? 'on' : ''}" data-u="${u.id}">${esc(u.name)}</button>`).join('')}</div>`;
   const legend = `<div class="row tiny muted" style="gap:16px;margin-top:10px">${red('■')} proposta originale<span>■ riferimento dopo il taglio</span><b style="color:var(--text)">■ attuale</b></div>`;
 
   if (sel === 'ALL') {
@@ -187,7 +187,7 @@ export async function missionsPage(view) {
   setTitle('Missioni', 'Viaggi del personale, collegati ai task · il costo si somma alla voce E');
   const list = await q(sb.from('missions').select('*').order('start_date', { ascending: false }));
   const canAdd = isRU();
-  view.innerHTML = `<div class="card"><div class="card-head"><h2>${isPI() ? 'Tutte le unità' : esc(unit(S.me.unit_id).name)}</h2>${canAdd ? '<button class="btn primary" id="add">Nuova missione</button>' : ''}</div>
+  view.innerHTML = `<div class="card"><div class="card-head"><h2>${seesAll() ? 'Tutte le unità' : esc(unit(S.me.unit_id).name)}</h2>${canAdd ? '<button class="btn primary" id="add">Nuova missione</button>' : ''}</div>
     <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Quando</th><th>Chi</th><th>Dove</th><th>Scopo</th><th>Task</th><th>Unità</th><th>Stato</th><th class="num">Costo</th></tr></thead><tbody>
     ${list.map((m) => `<tr class="click" data-id="${m.id}"><td class="small">${fmtDate(m.start_date)}${m.end_date && m.end_date !== m.start_date ? ' - ' + fmtDate(m.end_date) : ''}</td><td>${esc(m.person_name)}</td><td>${esc(m.destination || '')}</td><td class="small">${esc(m.purpose || '')}</td><td>${m.task_id || '-'}</td><td>${unitTag(m.unit_id)}</td><td>${statusBadge(m.status)}</td><td class="num">${eur2(m.cost)}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">Nessuna missione registrata</td></tr>'}
     </tbody>${list.length ? `<tfoot><tr><td colspan="7">Totale</td><td class="num">${eur2(list.reduce((a, m) => a + +m.cost, 0))}</td></tr></tfoot>` : ''}</table></div>

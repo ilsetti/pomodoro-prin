@@ -1,5 +1,5 @@
 import { sb, S, $, $$, esc, eur, pct, fmtDate, fmtDT, clamp, iso, toast, fail, q, modal, formData, opt, unitChecks, taskChecks,
-  mStart, mEnd, currentMonth, daysTo, unit, person, isPI, isRU, canManageUnit, canViewUnitAdmin, isWpLeader, canEditTask, canEditDeliv,
+  mStart, mEnd, currentMonth, daysTo, unit, person, isPI, seesAll, isRU, canManageUnit, canViewUnitAdmin, isWpLeader, canEditTask, canEditDeliv,
   mainUnits, roleLabel, unitTag, avatar, delivScore, delivStart, expectedDeliv, statusBadge, setTitle, loadCore, rerender, signOut, ICON } from './app.js';
 import { CONFIG } from './config.js';
 import { peoplePage, budgetPage, missionsPage, papyriPage, meetingsPage, archivePage } from './pages2.js';
@@ -15,7 +15,7 @@ const SUBTYPES = { conferenza: ['Invited talk', 'Talk', 'Poster', 'Seminario'], 
 
 /* =============== DASHBOARD =============== */
 async function dashboard(view) {
-  const pi = isPI();
+  const pi = seesAll();
   const subs = S.units.filter((u) => u.parent_id === S.me.unit_id);
   const scope = sessionStorage.getItem('dash-scope') || (pi ? 'ALL' : S.me.unit_id);
   const m = currentMonth(), now = new Date();

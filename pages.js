@@ -4,6 +4,7 @@ import { sb, S, $, $$, esc, eur, pct, fmtDate, fmtDT, clamp, iso, toast, fail, q
 import { CONFIG } from './config.js';
 import { peoplePage, budgetPage, missionsPage, papyriPage, meetingsPage, archivePage } from './pages2.js';
 import { chatPage } from './chat.js';
+import { loadLedger, usage } from './expenses.js';
 import { pushState, enablePush, disablePush } from './push.js';
 import { workshopsPage } from './workshops.js';
 
@@ -26,8 +27,8 @@ async function dashboard(view) {
   const delivFrac = dels.length ? dels.reduce((a, d) => a + delivScore(d), 0) / dels.length : 0;
   const expFrac = dels.length ? dels.reduce((a, d) => a + expectedDeliv(d, m), 0) / dels.length : 0;
 
-  const [items, missions, hires, myActions, meets] = await Promise.all([
-    q(sb.from('budget_items').select('unit_id,item,planned,spent')), q(sb.from('missions').select('unit_id,cost')),
+  const [items, led, hires, myActions, meets] = await Promise.all([
+    q(sb.from('budget_items').select('unit_id,item,planned')), loadLedger(),
     q(sb.from('hires').select('unit_id,person_name,position,end_date')), q(sb.from('action_items').select('*, meetings(title)').eq('assignee', S.me.id).eq('done', false)),
     q(sb.from('meetings').select('id,title,held_on,starts_at,ends_at,video_url,invitees,status').neq('status', 'conclusa').gte('held_on', iso(new Date())).order('held_on').limit(5)),
   ]);
@@ -35,8 +36,7 @@ async function dashboard(view) {
   const budUnits = [...new Set(items.map((i) => i.unit_id))].filter((u) => scope === 'ALL' ? !unit(u)?.parent_id : u === scope);
   let opPlanned = 0, opSpent = 0;
   for (const u of budUnits) {
-    for (const it of items.filter((i) => i.unit_id === u && ['A2.1', 'C', 'D', 'E'].includes(i.item))) { opPlanned += +it.planned; opSpent += +it.spent; }
-    opSpent += missions.filter((x) => x.unit_id === u).reduce((a, x) => a + +x.cost, 0);
+    for (const it of items.filter((i) => i.unit_id === u && ['A2.1', 'C', 'D', 'E'].includes(i.item))) { opPlanned += +it.planned; opSpent += usage(led, u, it.item).spent; }
   }
   const budVisible = budUnits.length > 0, spentFrac = opPlanned ? opSpent / opPlanned : 0;
 
@@ -313,9 +313,9 @@ async function kpiPage(view) {
 async function reportPage(view) {
   setTitle('Relazione', 'Bozza automatica per la relazione intermedia o finale');
   const from = sessionStorage.getItem('rep-from') || CONFIG.start, to = sessionStorage.getItem('rep-to') || iso(new Date());
-  const [products, hires, missions, items, ub] = await Promise.all([
+  const [products, hires, missions, items, ub, led] = await Promise.all([
     q(sb.from('products').select('*').eq('validated', true).gte('date', from).lte('date', to).order('date')), q(sb.from('hires').select('*')),
-    q(sb.from('missions').select('*').gte('start_date', from).lte('start_date', to)), q(sb.from('budget_items').select('*')), q(sb.from('unit_budget').select('*')),
+    q(sb.from('missions').select('*').gte('start_date', from).lte('start_date', to)), q(sb.from('budget_items').select('*')), q(sb.from('unit_budget').select('*')), loadLedger(),
   ]);
   const visibleBud = ub.filter((b) => !unit(b.unit_id)?.parent_id);
   view.innerHTML = `<div class="card no-print" style="margin-bottom:18px"><div class="row"><label class="field"><span>Dal</span><input type="date" id="rf" value="${from}"></label><label class="field"><span>Al</span><input type="date" id="rt" value="${to}"></label><span class="spacer"></span><button class="btn primary" onclick="window.print()">Stampa o salva PDF</button></div>
@@ -326,7 +326,7 @@ async function reportPage(view) {
     <h2>2. Deliverable</h2><table class="tbl"><thead><tr><th>ID</th><th>Titolo</th><th>Scadenza</th><th>Stato</th></tr></thead><tbody>${S.deliverables.map((d) => `<tr><td>${d.id}</td><td>${esc(d.title)}</td><td class="small">M${d.due_m} (${fmtDate(iso(mEnd(d.due_m)))})</td><td>${esc(d.status)}${d.validated_at ? ` · ${fmtDate(d.validated_at.slice(0, 10))}` : ''}</td></tr>`).join('')}</tbody></table>
     <h2>3. Prodotti</h2>${Object.keys(KIND_LABEL).map((k) => { const ps = products.filter((p) => p.kind === k); return ps.length ? `<h3>${KIND_LABEL[k]} (${ps.length})</h3><ol class="small">${ps.map((p) => `<li>${esc(p.authors || '')}${p.authors ? ', ' : ''}<i>${esc(p.title)}</i>${p.venue ? ', ' + esc(p.venue) : ''}${p.date ? ' (' + fmtDate(p.date) + ')' : ''}${p.doi ? ', doi:' + esc(p.doi) : ''}${p.audience_n ? `, ${p.audience_n} partecipanti` : ''} [${p.task_ids.join(', ')}]</li>`).join('')}</ol>` : ''; }).join('') || '<p class="muted">Nessun prodotto validato nel periodo.</p>'}
     <h2>4. Personale reclutato</h2><table class="tbl"><thead><tr><th>Unità</th><th>Persona</th><th>Posizione</th><th>Periodo</th><th>Stato</th></tr></thead><tbody>${hires.map((h) => `<tr><td>${esc(unit(h.unit_id)?.name)}</td><td>${esc(h.person_name || '-')}</td><td>${esc(h.position || '')}</td><td class="small">${h.start_date ? fmtDate(h.start_date) + ' - ' + fmtDate(h.end_date) : (h.months ? h.months + ' mesi' : '-')}</td><td>${esc(h.status)}</td></tr>`).join('')}</tbody></table>
-    ${visibleBud.length ? `<h2>5. Budget</h2><table class="tbl"><thead><tr><th>Unità</th><th class="num">Totale</th><th class="num">Previsto voci operative</th><th class="num">Speso (incl. missioni)</th></tr></thead><tbody>${visibleBud.map((b) => { const its = items.filter((i) => i.unit_id === b.unit_id); const op = its.filter((i) => ['A2.1', 'C', 'D', 'E'].includes(i.item)); const ms = missions.filter((x) => x.unit_id === b.unit_id).reduce((a, x) => a + +x.cost, 0); return `<tr><td>${esc(unit(b.unit_id)?.name)}</td><td class="num">${eur(b.total_locked)}</td><td class="num">${eur(op.reduce((a, i) => a + +i.planned, 0))}</td><td class="num">${eur(op.reduce((a, i) => a + +i.spent, 0) + ms)}</td></tr>`; }).join('')}</tbody></table>` : ''}
+    ${visibleBud.length ? `<h2>5. Budget</h2><table class="tbl"><thead><tr><th>Unità</th><th class="num">Totale</th><th class="num">Previsto voci operative</th><th class="num">Speso a oggi (voci A.2.1, C, D, E)</th></tr></thead><tbody>${visibleBud.map((b) => { const its = items.filter((i) => i.unit_id === b.unit_id); const op = its.filter((i) => ['A2.1', 'C', 'D', 'E'].includes(i.item)); const sp = (k) => led.filter((x) => x.unit_id === b.unit_id && x.item === k).reduce((a, x) => a + x.spent, 0); return `<tr><td>${esc(unit(b.unit_id)?.name)}</td><td class="num">${eur(b.total_locked)}</td><td class="num">${eur(op.reduce((a, i) => a + +i.planned, 0))}</td><td class="num">${eur(['A2.1', 'C', 'D', 'E'].reduce((a, k) => a + sp(k), 0))}</td></tr>`; }).join('')}</tbody></table>` : ''}
     ${missions.length ? `<h2>6. Missioni nel periodo</h2><ul class="small">${missions.map((x) => `<li>${esc(x.person_name)} · ${esc(x.destination || '')} · ${fmtDate(x.start_date)} · ${esc(x.purpose || '')}${x.task_id ? ' [' + x.task_id + ']' : ''}</li>`).join('')}</ul>` : ''}
   </div>`;
   $('#rf').onchange = (e) => { sessionStorage.setItem('rep-from', e.target.value); rerender(); };

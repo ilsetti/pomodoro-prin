@@ -1,5 +1,6 @@
 import { sb, S, $, $$, esc, eur, eur2, pct, fmtDate, fmtDT, clamp, iso, toast, fail, q, modal, formData, opt, taskChecks,
   unit, person, isPI, seesAll, isRU, canManageUnit, canViewUnitAdmin, mainUnits, roleLabel, unitTag, avatar, statusBadge, setTitle, loadCore, rerender } from './app.js';
+import { voceSelect, bindVoce, loadBudget, loadLedger, usage, expensesSection } from './expenses.js';
 
 const HIRE_STATUS = ['previsto', 'bando', 'in servizio', 'concluso'];
 const delBtn = (can) => (can ? '<button class="btn danger" data-del>Elimina</button><span class="spacer"></span>' : '');
@@ -21,8 +22,8 @@ export async function peoplePage(view) {
     <div class="card"><div class="card-head"><h2>Personale reclutato</h2>${isRU() ? '<button class="btn primary" id="add-hire">Aggiungi contratto</button>' : ''}</div>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Unità</th><th>Persona</th><th>Posizione</th><th>Periodo</th><th>Task</th><th>Stato</th>${costs.length ? '<th class="num">Costo</th>' : ''}</tr></thead><tbody>
       ${hires.map((h) => `<tr class="click" data-h="${h.id}"><td>${unitTag(h.unit_id)}</td><td>${esc(h.person_name || '-')}${h.email ? `<div class="tiny muted">${esc(h.email)}</div>` : ''}</td><td>${esc(h.position || '')}<div class="tiny muted">${esc(h.contract_type || '')}</div></td>
-        <td class="small">${h.start_date ? `${fmtDate(h.start_date)} - ${fmtDate(h.end_date)}` : ''}${h.months ? `<div class="tiny muted">${h.months} mesi</div>` : ''}</td><td class="small">${(h.task_ids || []).join(', ') || '-'}</td><td>${statusBadge(h.status)}</td>${costs.length ? `<td class="num">${costOf(h.id) ? eur(costOf(h.id).amount) : ''}</td>` : ''}</tr>`).join('') || '<tr><td colspan="7" class="empty">Nessun contratto</td></tr>'}
-      </tbody></table></div><p class="tiny muted" style="margin-top:10px">I contratti «previsti» vengono dalla proposta, prima della rimodulazione del budget. Il costo di un contratto lo vedono solo la sua unità e il PI.</p></div>
+        <td class="small">${h.start_date ? `${fmtDate(h.start_date)} - ${fmtDate(h.end_date)}` : ''}${h.months ? `<div class="tiny muted">${h.months} mesi</div>` : ''}</td><td class="small">${(h.task_ids || []).join(', ') || '-'}</td><td>${statusBadge(h.status)}</td>${costs.length ? `<td class="num">${costOf(h.id) ? `${eur(costOf(h.id).amount)}<div class="tiny muted">voce ${costOf(h.id).item === 'A2.1' ? 'A.2.1' : costOf(h.id).item}</div>` : ''}</td>` : ''}</tr>`).join('') || '<tr><td colspan="7" class="empty">Nessun contratto</td></tr>'}
+      </tbody></table></div><p class="tiny muted" style="margin-top:10px">I contratti «previsti» vengono dalla proposta, prima della rimodulazione del budget. Il costo di un contratto lo vedono solo la sua unità e il PI, e compare in automatico tra le spese del Budget.</p></div>
     <div class="card"><div class="card-head"><h2>Persone con accesso all'app</h2>${canAddPeople ? '<button class="btn" id="add-person">Aggiungi persona</button>' : ''}</div>
       <div class="grid g3">${S.units.map((u) => `<div><div class="row" style="margin-bottom:8px">${unitTag(u.id)}<span class="tiny muted">${esc(u.city || '')}</span></div><div class="list">
         ${S.people.filter((p) => p.unit_id === u.id).map((p) => `<div class="li ${canEditPerson(p) ? 'click' : ''}" data-p="${p.id}" style="${canEditPerson(p) ? 'cursor:pointer' : ''}">${avatar(p, 28)}<div style="min-width:0"><div class="small"><b>${esc(p.full_name)}</b>${p.active ? '' : ' <span class="badge">disattivo</span>'}</div><div class="tiny muted">${esc(roleLabel[p.role])}${p.qualification ? ' · ' + esc(p.qualification) : ''}</div><div class="tiny muted">${!p.approved ? '<span class="badge warn">in attesa di approvazione del PI</span>' : p.user_id ? 'accesso attivo' : 'non ha ancora effettuato l’accesso'}</div></div></div>`).join('') || '<div class="tiny faint">Nessuno</div>'}
@@ -43,7 +44,8 @@ export async function peoplePage(view) {
   });
 }
 function canEditPerson(p) { return isPI() || (p.role === 'member' && canManageUnit(p.unit_id)); }
-function hireForm(h, cost) {
+export async function hireForm(h, cost) {
+  let bud; try { bud = await loadBudget(); } catch (e) { return fail(e); }
   const isNew = !h.id, can = isNew || canManageUnit(h.unit_id);
   const units = S.units.filter((u) => canManageUnit(u.id));
   modal({ title: isNew ? 'Nuovo contratto' : (h.person_name || h.position || 'Contratto'), wide: true,
@@ -57,19 +59,24 @@ function hireForm(h, cost) {
       <label class="field"><span>Inizio</span><input type="date" name="start_date" value="${esc(h.start_date || '')}"></label>
       <label class="field"><span>Fine</span><input type="date" name="end_date" value="${esc(h.end_date || '')}"></label>
       <label class="field"><span>Mesi sul progetto</span><input type="number" name="months" min="0" step="0.5" value="${h.months ?? ''}"></label>
-      ${can ? `<label class="field"><span>Costo (visibile solo all'unità e al PI)</span><input type="number" name="cost" min="0" step="0.01" value="${cost?.amount ?? ''}"></label>` : ''}
+      ${can ? `<label class="field"><span>Costo totale (visibile solo all'unità e al PI)</span><input type="number" name="cost" min="0" step="0.01" value="${cost?.amount ?? ''}"></label>
+      <div class="field full"><span>Da quale voce prelevare (serve se indichi il costo)</span><div data-voce>${voceSelect(h.unit_id, bud.items, bud.led, bud.ub, cost?.item).replace(' required', '')}</div><div class="tiny muted" data-hint></div></div>` : ''}
       <div class="field full"><span>Task</span>${taskChecks('task_ids', h.task_ids || [])}</div>
       <label class="field full"><span>Note</span><textarea name="notes">${esc(h.notes || '')}</textarea></label>
       ${isNew ? `<label class="full row" style="gap:8px"><input type="checkbox" name="grant_access"> ${isPI() ? 'Dai anche accesso all’app a questa persona (serve l’email)' : 'Chiedi al PI di dare accesso all’app a questa persona (serve l’email)'}</label>` : ''}
     </form>`,
     foot: can ? `${delBtn(!isNew)}<button class="btn" data-close>Annulla</button><button class="btn primary" id="hs">Salva</button>` : '<button class="btn" data-close>Chiudi</button>',
     onMount: (el, close) => {
+      if (can) bindVoce($('#hf', el), bud, () => ({ item: 'A2.1', note: 'Contratti di ricerca, incarichi post-doc e di ricerca, RTD, dottorati. Quando è «in servizio» compare tra le spese del Budget.' }));
       $('#hs', el)?.addEventListener('click', async () => {
-        const f = formData($('#hf', el)); const amount = f.cost; const grant = f.grant_access; delete f.cost; delete f.grant_access;
+        const f = formData($('#hf', el)); const amount = f.cost, item = f.item; const grant = f.grant_access; delete f.item; delete f.cost;
+        if (amount && !item) return toast('Scegli da quale voce del budget prelevare il costo', true);
+        if (amount && ['in servizio', 'concluso'].includes(f.status) && !(f.start_date && f.end_date)) return toast('Con un costo servono le date di inizio e fine', true);
+        if (f.start_date && f.end_date && f.end_date < f.start_date) return toast('La fine viene prima dell’inizio', true); delete f.grant_access;
         try {
           let id = h.id;
           if (isNew) id = (await q(sb.from('hires').insert({ ...f, created_by: S.me.id }).select('id')))[0].id; else await q(sb.from('hires').update(f).eq('id', h.id));
-          if (amount != null) await q(sb.from('hire_costs').upsert({ hire_id: id, amount }));
+          if (amount != null) await q(sb.from('hire_costs').upsert({ hire_id: id, amount, item: item || 'A2.1' })); else if (cost) await q(sb.from('hire_costs').delete().eq('hire_id', id));
           if (grant && f.email && f.person_name && !S.people.some((p) => p.email.toLowerCase() === f.email.toLowerCase())) { await q(sb.from('people').insert({ full_name: f.person_name, email: f.email.toLowerCase(), unit_id: f.unit_id, role: 'member', qualification: f.position })); await loadCore(); }
           close(); toast(grant && !isPI() ? 'Salvato. La richiesta di accesso è stata inviata al PI' : 'Salvato'); rerender();
         } catch (e) { fail(e); }
@@ -100,14 +107,14 @@ function personForm(p) {
 }
 
 /* =============== BUDGET =============== */
-const ITEM_LABEL = { A1: 'A.1 · Personale strutturato (cofinanziamento)', 'A2.1': 'A.2.1 · Contratti di personale da reclutare', B: 'B · Spese generali (45% di A.1 + A.2.1)', C: 'C · Attrezzature e strumenti', D: 'D · Consulenze e servizi', E: 'E · Altri costi operativi (incl. missioni)' };
+const ITEM_LABEL = { A1: 'A.1 · Personale strutturato (cofinanziamento)', 'A2.1': 'A.2.1 · Contratti di personale da reclutare', B: 'B · Spese generali e prelievi (45% di A.1 + A.2.1)', C: 'C · Attrezzature e strumenti', D: 'D · Consulenze e servizi', E: 'E · Altri costi operativi (consumi, missioni all’estero)' };
 export async function budgetPage(view, args) {
   setTitle('Budget', 'Proposta originale, ripartizione di riferimento dopo il taglio MUR e ripartizione attuale');
-  const [ub, items, missions, log] = await Promise.all([q(sb.from('unit_budget').select('*')), q(sb.from('budget_items').select('*')), q(sb.from('missions').select('unit_id,cost')), q(sb.from('budget_log').select('*').order('changed_at', { ascending: false }).limit(300))]);
+  const [ub, items, led, log] = await Promise.all([q(sb.from('unit_budget').select('*')), q(sb.from('budget_items').select('*')), loadLedger(), q(sb.from('budget_log').select('*').order('changed_at', { ascending: false }).limit(300))]);
   const visible = S.units.filter((u) => ub.some((b) => b.unit_id === u.id));
   if (!visible.length) { view.innerHTML = '<div class="empty">Non hai accesso a nessun budget.</div>'; return; }
   const sel = args[0] && visible.some((u) => u.id === args[0]) ? args[0] : (seesAll() ? 'ALL' : visible[0].id);
-  const misOf = (u) => missions.filter((x) => x.unit_id === u).reduce((a, x) => a + +x.cost, 0);
+  const use = (u, k) => usage(led, u, k, ub), ALLK = ['A2.1', 'B', 'C', 'D', 'E'], tot = (u, f) => ALLK.reduce((a, k) => a + use(u, k)[f], 0);
   const red = (v) => `<span style="color:var(--bad)">${v}</span>`;
   const cutMur = (b) => b.original_total ? 1 - (b.total_locked - b.a1_locked) / (b.original_total - b.a1_locked) : 0;
   const tabs = `<div class="tabs">${seesAll() ? `<button class="${sel === 'ALL' ? 'on' : ''}" data-u="ALL">Riepilogo</button>` : ''}${visible.map((u) => `<button class="${sel === u.id ? 'on' : ''}" data-u="${u.id}">${esc(u.name)}</button>`).join('')}</div>`;
@@ -115,13 +122,13 @@ export async function budgetPage(view, args) {
 
   if (sel === 'ALL') {
     const rows = mainUnits().map((u) => { const b = ub.find((x) => x.unit_id === u.id); const its = items.filter((i) => i.unit_id === u.id); const g = (k, f = 'planned') => +(its.find((i) => i.item === k)?.[f] || 0);
-      const planned = its.reduce((a, i) => a + +i.planned, 0); const spent = its.filter((i) => !['A1', 'B'].includes(i.item)).reduce((a, i) => a + +i.spent, 0) + misOf(u.id);
-      return { u, b, g, planned, spent }; });
+      const planned = its.reduce((a, i) => a + +i.planned, 0); const spent = tot(u.id, 'spent'), committed = tot(u.id, 'committed');
+      return { u, b, g, planned, spent, committed }; });
     const T = (f) => rows.reduce((a, r) => a + f(r), 0);
     const cell = (r, k) => `<td class="num">${k === 'A1' ? '' : `<div class="tiny">${red(eur(r.g(k, 'original')))}</div>`}${eur(r.g(k))}</td>`;
-    view.innerHTML = tabs + `<div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Unità</th><th class="num">Totale</th><th class="num">Taglio MUR</th><th class="num">A.1</th><th class="num">A.2.1</th><th class="num">B</th><th class="num">C</th><th class="num">D</th><th class="num">E</th><th class="num">Da ripartire</th><th class="num">Speso</th></tr></thead><tbody>
-      ${rows.map((r) => `<tr class="click" data-u="${r.u.id}"><td>${unitTag(r.u.id)}</td><td class="num"><div class="tiny">${red(eur(r.b.original_total))}</div><b>${eur(r.b.total_locked)}</b></td><td class="num">−${(cutMur(r.b) * 100).toFixed(2).replace('.', ',')}%</td>${['A1', 'A2.1', 'B', 'C', 'D', 'E'].map((k) => cell(r, k)).join('')}<td class="num" ${r.b.total_locked - r.planned > 1 ? 'style="color:var(--warn)"' : ''}>${eur(r.b.total_locked - r.planned)}</td><td class="num">${eur(r.spent)}</td></tr>`).join('')}
-      </tbody><tfoot><tr><td>Totale</td><td class="num"><div class="tiny">${red(eur(T((r) => +r.b.original_total)))}</div>${eur(T((r) => +r.b.total_locked))}</td><td></td>${['A1', 'A2.1', 'B', 'C', 'D', 'E'].map((k) => `<td class="num">${k === 'A1' ? '' : `<div class="tiny">${red(eur(T((r) => r.g(k, 'original'))))}</div>`}${eur(T((r) => r.g(k)))}</td>`).join('')}<td class="num">${eur(T((r) => r.b.total_locked - r.planned))}</td><td class="num">${eur(T((r) => r.spent))}</td></tr></tfoot></table></div>
+    view.innerHTML = tabs + `<div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Unità</th><th class="num">Totale</th><th class="num">Taglio MUR</th><th class="num">A.1</th><th class="num">A.2.1</th><th class="num">B</th><th class="num">C</th><th class="num">D</th><th class="num">E</th><th class="num">Da ripartire</th><th class="num">Impegnato</th><th class="num">Speso</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr class="click" data-u="${r.u.id}"><td>${unitTag(r.u.id)}</td><td class="num"><div class="tiny">${red(eur(r.b.original_total))}</div><b>${eur(r.b.total_locked)}</b></td><td class="num">−${(cutMur(r.b) * 100).toFixed(2).replace('.', ',')}%</td>${['A1', 'A2.1', 'B', 'C', 'D', 'E'].map((k) => cell(r, k)).join('')}<td class="num" ${r.b.total_locked - r.planned > 1 ? 'style="color:var(--warn)"' : ''}>${eur(r.b.total_locked - r.planned)}</td><td class="num">${eur(r.committed)}</td><td class="num">${eur(r.spent)}</td></tr>`).join('')}
+      </tbody><tfoot><tr><td>Totale</td><td class="num"><div class="tiny">${red(eur(T((r) => +r.b.original_total)))}</div>${eur(T((r) => +r.b.total_locked))}</td><td></td>${['A1', 'A2.1', 'B', 'C', 'D', 'E'].map((k) => `<td class="num">${k === 'A1' ? '' : `<div class="tiny">${red(eur(T((r) => r.g(k, 'original'))))}</div>`}${eur(T((r) => r.g(k)))}</td>`).join('')}<td class="num">${eur(T((r) => r.b.total_locked - r.planned))}</td><td class="num">${eur(T((r) => r.committed))}</td><td class="num">${eur(T((r) => r.spent))}</td></tr></tfoot></table></div>
       <div class="row tiny muted" style="gap:16px;margin-top:10px">${red('■')} proposta originale<b style="color:var(--text)">■ ripartizione attuale</b></div>
       <p class="tiny muted" style="margin-top:6px">Totali dall'Allegato A del MUR: A.1 invariato, contributo MUR ridotto del 22,10% per tutte le unità. UNIMI-Papiri è dentro la voce B di UNIMI.</p></div>`;
   } else {
@@ -130,27 +137,29 @@ export async function budgetPage(view, args) {
     const planned = its.reduce((a, i) => a + +i.planned, 0);
     const children = S.units.filter((x) => x.parent_id === sel);
     const order = sub ? ['A2.1', 'C', 'D', 'E'] : ['A1', 'A2.1', 'B', 'C', 'D', 'E'];
-    const mis = misOf(sel);
+    const spT = tot(sel, 'spent'), cmT = tot(sel, 'committed');
     const differs = its.some((i) => i.reference != null && Math.abs(+i.reference - +i.planned) > 0.005);
     view.innerHTML = tabs + `<div class="stack">
       <div class="grid g3">
         <div class="card stat"><div class="k">${sub ? 'Assegnato da ' + esc(unit(u.parent_id).name) : 'Totale dell\'unità'}</div><div class="v">${eur(cap)}</div><div class="s">${sub ? 'quota della voce B' : `${red(eur(b.original_total))} nella proposta · −${(cutMur(b) * 100).toFixed(2).replace('.', ',')}% sul contributo MUR`}</div></div>
         <div class="card stat"><div class="k">Da ripartire</div><div class="v" style="${cap - planned > 1 ? 'color:var(--warn)' : ''}">${eur(cap - planned)}</div><div class="s">${cap - planned > 1 ? 'assegnalo alle voci' : 'tutto ripartito'}</div></div>
-        <div class="card stat"><div class="k">Speso</div><div class="v">${eur(its.reduce((a, i) => a + +i.spent, 0) + mis)}</div><div class="s">di cui missioni ${eur(mis)}</div></div></div>
-      <div class="card"><div class="card-head"><h2>${esc(u.institution)}</h2><div class="row">${can && !sub && differs ? '<button class="btn small" id="reset">Torna al riferimento</button>' : ''}${can ? '<span class="tiny muted">Clicca una voce per cambiarla</span>' : '<span class="badge">sola lettura</span>'}</div></div>
-        <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Voce</th>${sub ? '' : '<th class="num">Proposta</th><th class="num">Riferimento</th>'}<th class="num">Attuale</th><th class="num">Impegnato</th><th class="num">Speso</th><th class="num">Residuo</th></tr></thead><tbody>
-        ${order.map((k) => { const it = its.find((i) => i.item === k) || { planned: 0, committed: 0, spent: 0 }; const sp = +it.spent + (k === 'E' ? mis : 0); const locked = k === 'A1' || k === 'B';
+        <div class="card stat"><div class="k">Speso</div><div class="v">${eur(spT)}</div><div class="s">più ${eur(cmT)} impegnati</div></div></div>
+      <div class="card"><div class="card-head"><h2>${esc(u.institution)}</h2><div class="row">${can && !sub && differs ? '<button class="btn small" id="reset">Torna al riferimento</button>' : ''}${can ? '<span class="tiny muted">Clicca una voce per cambiare quanto assegnarle</span>' : '<span class="badge">sola lettura</span>'}</div></div>
+        <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Voce</th>${sub ? '' : '<th class="num">Proposta</th><th class="num">Riferimento</th>'}<th class="num">Attuale</th><th class="num">Impegnato</th><th class="num">Speso</th><th class="num">Disponibile</th></tr></thead><tbody>
+        ${order.map((k) => { const it = its.find((i) => i.item === k) || { planned: 0, committed: 0, spent: 0 }; const g = use(sel, k), sp = g.spent; const locked = k === 'A1' || k === 'B';
           const delta = it.reference != null ? +it.planned - +it.reference : 0;
-          return `<tr class="${can && k !== 'A1' ? 'click' : ''}" data-item="${k}"><td>${esc(ITEM_LABEL[k])}${locked ? ` <span class="lock">🔒 ${k === 'A1' ? 'fissato MUR' : 'calcolato'}</span>` : ''}${it.notes ? `<div class="tiny muted">${esc(it.notes)}</div>` : ''}</td>
+          return `<tr class="${can && !locked ? 'click' : ''}" data-item="${k}"><td>${esc(ITEM_LABEL[k])}${locked ? ` <span class="lock">🔒 ${k === 'A1' ? 'fissato MUR' : 'calcolato'}</span>` : ''}${it.notes ? `<div class="tiny muted">${esc(it.notes)}</div>` : ''}${g.sub ? `<div class="tiny muted">comprende ${eur(g.sub)} assegnati alla sottounità</div>` : ''}</td>
           ${sub ? '' : `<td class="num">${red(eur2(it.original))}</td><td class="num muted">${eur2(it.reference)}</td>`}
           <td class="num"><b>${eur2(it.planned)}</b>${Math.abs(delta) > 0.005 ? `<div class="tiny" style="color:${delta > 0 ? 'var(--ok)' : 'var(--warn)'}">${delta > 0 ? '+' : ''}${eur2(delta)}</div>` : ''}</td>
-          ${k === 'A1' ? '<td class="num faint">-</td><td class="num faint">-</td><td class="num faint">-</td>' : `<td class="num">${eur2(it.committed)}</td><td class="num">${eur2(sp)}</td><td class="num">${eur2(+it.planned - sp)}</td>`}</tr>`; }).join('')}
-        </tbody><tfoot><tr><td>Totale</td>${sub ? '' : `<td class="num">${red(eur2(b.original_total))}</td><td class="num muted">${eur2(its.reduce((a, i) => a + +(i.reference || 0), 0))}</td>`}<td class="num">${eur2(planned)}</td><td class="num">${eur2(its.reduce((a, i) => a + +i.committed, 0))}</td><td class="num">${eur2(its.reduce((a, i) => a + +i.spent, 0) + mis)}</td><td></td></tr></tfoot></table></div>
+          ${k === 'A1' ? '<td class="num faint">-</td><td class="num faint">-</td><td class="num faint">-</td>' : `<td class="num">${eur2(g.committed)}</td><td class="num">${eur2(sp)}</td><td class="num" ${+it.planned - sp - g.committed < -0.005 ? 'style="color:var(--bad);font-weight:600"' : ''}>${eur2(+it.planned - sp - g.committed)}</td>`}</tr>`; }).join('')}
+        </tbody><tfoot><tr><td>Totale</td>${sub ? '' : `<td class="num">${red(eur2(b.original_total))}</td><td class="num muted">${eur2(its.reduce((a, i) => a + +(i.reference || 0), 0))}</td>`}<td class="num">${eur2(planned)}</td><td class="num">${eur2(cmT)}</td><td class="num">${eur2(spT)}</td><td></td></tr></tfoot></table></div>
         ${sub ? '' : legend + `<p class="tiny muted" style="margin-top:8px">Il MUR ha ridotto il contributo del ${(cutMur(b) * 100).toFixed(2).replace('.', ',')}% e lasciato invariato A.1. Il <b>riferimento</b> applica lo stesso taglio a A.2.1, C, D ed E (−${((1 - +b.items_cut_factor) * 100).toFixed(2).replace('.', ',')}%): è un po' più del ${(cutMur(b) * 100).toFixed(2).replace('.', ',')}% perché B resta il 45% di A.1 + A.2.1 e A.1 non si riduce. La colonna <b>attuale</b> parte dal riferimento e il responsabile di unità la cambia come preferisce, entro il totale.</p>`}</div>
+      <div id="xsec" class="stack"></div>
       ${children.map((c) => { const cb = ub.find((x) => x.unit_id === c.id); const bB = +(its.find((i) => i.item === 'B')?.planned || 0); return cb ? `<div class="card"><div class="card-head"><h2>Sottounità ${esc(c.name)}</h2>${can ? `<button class="btn" data-alloc="${c.id}">Modifica assegnazione</button>` : ''}</div><p class="small">Assegnati dalla voce B: <b>${eur(cb.allocation_from_parent_b)}</b> su ${eur(bB)} · responsabile ${esc(S.people.find((p) => p.unit_id === c.id && p.role === 'sub_ru')?.full_name || '-')}</p></div>` : ''; }).join('')}
       <div class="card"><h2>Storico modifiche</h2>${log.filter((l) => l.unit_id === sel).length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Quando</th><th>Chi</th><th>Voce</th><th>Campo</th><th class="num">Da</th><th class="num">A</th><th>Motivo</th></tr></thead><tbody>${log.filter((l) => l.unit_id === sel).slice(0, 60).map((l) => `<tr><td class="small">${fmtDT(l.changed_at)}</td><td class="small">${esc(person(l.changed_by)?.full_name || 'sistema')}</td><td>${esc(l.item)}</td><td class="small">${esc(l.field)}</td><td class="num">${eur2(l.old_value)}</td><td class="num">${eur2(l.new_value)}</td><td class="small">${esc(l.reason || '')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Nessuna modifica</div>'}</div>
     </div>`;
-    if (can) $$('[data-item]', view).forEach((tr) => { const k = tr.dataset.item; if (k === 'A1') return; tr.onclick = () => itemForm(sel, its.find((i) => i.item === k), k === 'B', cap - planned); });
+    await expensesSection($('#xsec', view), sel, led);
+    if (can) $$('[data-item]', view).forEach((tr) => { const k = tr.dataset.item; if (k === 'A1' || k === 'B') return; tr.onclick = () => itemForm(sel, its.find((i) => i.item === k), k === 'B', cap - planned); });
     $$('[data-alloc]', view).forEach((bt) => bt.onclick = () => allocForm(bt.dataset.alloc, ub.find((x) => x.unit_id === bt.dataset.alloc)));
     $('#reset')?.addEventListener('click', (e) => {
       const bt = e.currentTarget; if (!bt.dataset.armed) { bt.dataset.armed = 1; bt.textContent = 'Conferma: riporta tutte le voci al riferimento'; return; }
@@ -165,15 +174,13 @@ function itemForm(u, it, isB, free) {
     body: `${it.reference != null ? `<p class="small" style="margin-bottom:14px"><span style="color:var(--bad)">Proposta ${eur2(it.original)}</span> · riferimento dopo il taglio <b>${eur2(it.reference)}</b></p>` : ''}<form id="bf" class="form-grid">
       <label class="field"><span>Attuale (€)</span><input type="number" name="planned" step="0.01" min="0" value="${it.planned}" ${isB ? 'disabled' : ''}></label>
       <div class="field"><span>Ancora da ripartire</span><div style="padding-top:10px"><b>${eur2(free)}</b></div></div>
-      <label class="field"><span>Impegnato (€)</span><input type="number" name="committed" step="0.01" min="0" value="${it.committed}"></label>
-      <label class="field"><span>Speso (€)${it.item === 'E' ? ' esclusi viaggi' : ''}</span><input type="number" name="spent" step="0.01" min="0" value="${it.spent}"></label>
       <label class="field full"><span>Note</span><input type="text" name="notes" value="${esc(it.notes || '')}"></label>
       <label class="field full"><span>Motivo della modifica (finisce nello storico)</span><input type="text" name="reason" placeholder="es. rimodulazione dopo bando postdoc"></label>
-    </form>${isB ? '<p class="tiny muted" style="margin-top:8px">Il previsto di B è calcolato; qui puoi aggiornare solo impegnato e speso.</p>' : it.item === 'A2.1' ? '<p class="tiny muted" style="margin-top:8px">Cambiando A.2.1 cambia anche B (45% di A.1 + A.2.1): tienine conto nel residuo.</p>' : ''}`,
+    </form>${isB ? '<p class="tiny muted" style="margin-top:8px">B è calcolata.</p>' : it.item === 'A2.1' ? '<p class="tiny muted" style="margin-top:8px">Cambiando A.2.1 cambia anche B (45% di A.1 + A.2.1): tienine conto nel residuo.</p>' : ''}`,
     foot: '<button class="btn" data-close>Annulla</button><button class="btn primary" id="bs">Salva</button>',
     onMount: (el, close) => $('#bs', el).onclick = async () => {
       const f = formData($('#bf', el));
-      try { await q(sb.rpc('update_budget_item', { p_unit: u, p_item: it.item, p_planned: isB ? null : f.planned, p_committed: f.committed, p_spent: f.spent, p_notes: f.notes ?? '', p_reason: f.reason })); close(); toast('Budget aggiornato'); rerender(); } catch (e) { fail(e); }
+      try { await q(sb.rpc('update_budget_item', { p_unit: u, p_item: it.item, p_planned: isB ? null : f.planned, p_committed: null, p_spent: null, p_notes: f.notes ?? '', p_reason: f.reason })); close(); toast('Budget aggiornato'); rerender(); } catch (e) { fail(e); }
     } });
 }
 function allocForm(u, b) {
@@ -184,15 +191,20 @@ function allocForm(u, b) {
 
 /* =============== MISSIONS =============== */
 export async function missionsPage(view) {
-  setTitle('Missioni', 'Viaggi del personale, collegati ai task · il costo si somma alla voce E');
+  setTitle('Missioni', 'Viaggi del personale, collegati ai task · il costo compare tra le spese del Budget');
   const list = await q(sb.from('missions').select('*').order('start_date', { ascending: false }));
   const canAdd = isRU();
   view.innerHTML = `<div class="card"><div class="card-head"><h2>${seesAll() ? 'Tutte le unità' : esc(unit(S.me.unit_id).name)}</h2>${canAdd ? '<button class="btn primary" id="add">Nuova missione</button>' : ''}</div>
-    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Quando</th><th>Chi</th><th>Dove</th><th>Scopo</th><th>Task</th><th>Unità</th><th>Stato</th><th class="num">Costo</th></tr></thead><tbody>
-    ${list.map((m) => `<tr class="click" data-id="${m.id}"><td class="small">${fmtDate(m.start_date)}${m.end_date && m.end_date !== m.start_date ? ' - ' + fmtDate(m.end_date) : ''}</td><td>${esc(m.person_name)}</td><td>${esc(m.destination || '')}</td><td class="small">${esc(m.purpose || '')}</td><td>${m.task_id || '-'}</td><td>${unitTag(m.unit_id)}</td><td>${statusBadge(m.status)}</td><td class="num">${eur2(m.cost)}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">Nessuna missione registrata</td></tr>'}
-    </tbody>${list.length ? `<tfoot><tr><td colspan="7">Totale</td><td class="num">${eur2(list.reduce((a, m) => a + +m.cost, 0))}</td></tr></tfoot>` : ''}</table></div>
+    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Quando</th><th>Chi</th><th>Dove</th><th>Scopo</th><th>Task</th><th>Unità</th><th>Voce</th><th>Stato</th><th class="num">Costo</th></tr></thead><tbody>
+    ${list.map((m) => `<tr class="click" data-id="${m.id}"><td class="small">${fmtDate(m.start_date)}${m.end_date && m.end_date !== m.start_date ? ' - ' + fmtDate(m.end_date) : ''}</td><td>${esc(m.person_name)}</td><td>${esc(m.destination || '')}</td><td class="small">${esc(m.purpose || '')}</td><td>${m.task_id || '-'}</td><td>${unitTag(m.unit_id)}</td><td>${m.item === 'A2.1' ? 'A.2.1' : m.item}</td><td>${statusBadge(m.status)}</td><td class="num">${eur2(m.cost)}</td></tr>`).join('') || '<tr><td colspan="9" class="empty">Nessuna missione registrata</td></tr>'}
+    </tbody>${list.length ? `<tfoot><tr><td colspan="8">Totale</td><td class="num">${eur2(list.reduce((a, m) => a + +m.cost, 0))}</td></tr></tfoot>` : ''}</table></div>
     <p class="tiny muted" style="margin-top:10px">Le missioni le vedono la propria unità e il PI.</p></div>`;
-  const form = (m) => {
+  $('#add')?.addEventListener('click', () => missionForm({ unit_id: S.me.unit_id, status: 'pianificata' }));
+  $$('[data-id]', view).forEach((tr) => tr.onclick = () => missionForm(list.find((m) => m.id === tr.dataset.id)));
+}
+
+export async function missionForm(m) {
+    let bud; try { bud = await loadBudget(); } catch (e) { return fail(e); }
     const isNew = !m.id, can = isNew || canManageUnit(m.unit_id);
     modal({ title: isNew ? 'Nuova missione' : 'Missione', body: `<form id="mf" class="form-grid">
       <label class="field"><span>Unità</span><select name="unit_id">${S.units.filter((u) => canManageUnit(u.id) || u.id === m.unit_id).map((u) => opt(u.id, u.name, u.id === m.unit_id)).join('')}</select></label>
@@ -200,18 +212,18 @@ export async function missionsPage(view) {
       <label class="field"><span>Destinazione</span><input type="text" name="destination" value="${esc(m.destination || '')}"></label>
       <label class="field"><span>Task</span><select name="task_id">${opt('', '-')}${S.tasks.map((t) => opt(t.id, `${t.id} · ${t.title}`, t.id === m.task_id)).join('')}</select></label>
       <label class="field"><span>Dal</span><input type="date" name="start_date" value="${esc(m.start_date || '')}"></label><label class="field"><span>Al</span><input type="date" name="end_date" value="${esc(m.end_date || '')}"></label>
+      <label class="field"><span>Italia o estero</span><select name="abroad">${opt('', 'Italia', !m.abroad)}${opt('1', 'Estero', m.abroad)}</select></label>
       <label class="field"><span>Costo (€)</span><input type="number" name="cost" min="0" step="0.01" value="${m.cost ?? 0}"></label>
+      <div class="field full"><span>Da quale voce prelevare</span><div data-voce>${voceSelect(m.unit_id, bud.items, bud.led, bud.ub, m.item)}</div><div class="tiny muted" data-hint></div></div>
       <label class="field"><span>Stato</span><select name="status">${['pianificata', 'svolta', 'rimborsata'].map((s) => opt(s, s, s === m.status)).join('')}</select></label>
       <label class="field full"><span>Scopo</span><input type="text" name="purpose" value="${esc(m.purpose || '')}" placeholder="conferenza, misure, riunione…"></label></form>`,
       foot: can ? `${delBtn(!isNew)}<button class="btn" data-close>Annulla</button><button class="btn primary" id="ms">Salva</button>` : '<button class="btn" data-close>Chiudi</button>',
       onMount: (el, close) => {
-        $('#ms', el)?.addEventListener('click', async () => { const f = formData($('#mf', el)); if (!f.person_name) return toast('Indica la persona', true); try { if (isNew) await q(sb.from('missions').insert({ ...f, created_by: S.me.id })); else await q(sb.from('missions').update(f).eq('id', m.id)); close(); rerender(); } catch (e) { fail(e); } });
+        const mf = $('#mf', el); bindVoce(mf, bud, () => mf.abroad.value ? { item: 'E', note: 'Le missioni all’estero sono nella voce E.' } : { item: bud.items.some((i) => i.unit_id === mf.unit_id.value && i.item === 'B') ? 'B' : null, note: 'Secondo le Linee guida MUR le missioni in Italia rientrano nelle spese generali, non nella voce E.' });
+        $('#ms', el)?.addEventListener('click', async () => { const f = formData($('#mf', el)); if (!mf.reportValidity()) return; f.abroad = !!f.abroad; f.cost ??= 0; try { if (isNew) await q(sb.from('missions').insert({ ...f, created_by: S.me.id })); else await q(sb.from('missions').update(f).eq('id', m.id)); close(); rerender(); } catch (e) { fail(e); } });
         armDelete(el, async () => { try { await q(sb.from('missions').delete().eq('id', m.id)); close(); rerender(); } catch (e) { fail(e); } });
       } });
-  };
-  $('#add')?.addEventListener('click', () => form({ unit_id: S.me.unit_id, status: 'pianificata' }));
-  $$('[data-id]', view).forEach((tr) => tr.onclick = () => form(list.find((m) => m.id === tr.dataset.id)));
-}
+  }
 
 /* =============== PAPYRI =============== */
 export async function papyriPage(view, args) {

@@ -66,7 +66,7 @@ export function delivScore(d) { return d.status === 'validato' ? 1 : d.status ==
 export function delivStart(d) { const ts = S.tasks.filter((t) => (d.task_ids || []).includes(t.id)); return ts.length ? Math.min(...ts.map((t) => t.start_m)) : 1; }
 export function expectedDeliv(d, m = currentMonth()) { const s = delivStart(d); return clamp((m - s + 1) / (d.due_m - s + 1), 0, 1); }
 export function statusBadge(s) {
-  const map = { 'non iniziato': '', 'in corso': 'info', completato: 'ok', 'in ritardo': 'bad', sospeso: 'warn', 'da fare': '', consegnato: 'info', validato: 'ok', 'da raggiungere': '', raggiunta: 'ok', previsto: '', bando: 'info', 'in servizio': 'ok', concluso: 'gold', pianificata: '', svolta: 'ok', rimborsata: 'gold', programmata: 'gold', conclusa: 'ok', 'in preparazione': 'gold', confermato: 'ok', invitato: 'info', 'da invitare': '', rifiutato: 'bad', 'da contattare': '', contattato: 'info', prenotato: 'ok', scartato: 'bad', preventivo: '', ordinato: 'info', fatturato: 'warn', pagato: 'ok', annullato: 'bad' };
+  const map = { 'non iniziato': '', 'in corso': 'info', completato: 'ok', 'in ritardo': 'bad', sospeso: 'warn', 'da fare': '', consegnato: 'info', validato: 'ok', 'da raggiungere': '', raggiunta: 'ok', previsto: '', bando: 'info', 'in servizio': 'ok', concluso: 'gold', pianificata: '', svolta: 'ok', rimborsata: 'gold', programmata: 'gold', conclusa: 'ok', 'in preparazione': 'gold', confermato: 'ok', invitato: 'info', 'da invitare': '', rifiutato: 'bad', 'da contattare': '', contattato: 'info', prenotato: 'ok', scartato: 'bad', preventivo: '', ordinato: 'info', fatturato: 'warn', pagato: 'ok', annullato: 'bad', pagata: 'ok', impegnata: 'info' };
   return `<span class="badge ${map[s] ?? ''}">${esc(s)}</span>`;
 }
 
